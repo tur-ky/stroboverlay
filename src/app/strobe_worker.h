@@ -7,8 +7,8 @@
 
 #include "core/strobe_clock.h"
 
-// Runs the strobe and visible phases on its own thread, with a waitable timer, a
-// stall watchdog and a drift CSV in logDir.
+// Runs the strobe and visible phases on its own thread, flip to flip on absolute deadlines,
+// with a stall watchdog and a drift CSV in logDir.
 class StrobeWorker {
 public:
     using Flip = std::function<void(bool show)>;
@@ -22,8 +22,12 @@ public:
 private:
     static DWORD WINAPI ThreadMain(LPVOID self);
     void Run();
-    // Waits out one phase, picking up new durations for the next one. Returns false to quit.
-    bool WaitPhase(HANDLE timer, double ms);
+    enum class WaitResult { Reached, Stopped, Quit };
+    // Waits for an absolute deadline (ms on the QPC clock). New durations wait for the next phase.
+    // Stopped means running went false. With useClock it ends on a compositor tick near the
+    // deadline, after sleeping on the timer until a few ms before it.
+    WaitResult WaitUntil(HANDLE timer, double deadlineMs, bool useClock, double frameMs);
+    double NowMs() const;
     void Snapshot(bool& running, Durations& durations);
     void OpenLog();
     void CloseLog();
@@ -42,4 +46,7 @@ private:
     FILE* log_ = nullptr;
     long long seq_ = 0;
     double qpcToMs_ = 0.0;
+    // Windows 11 only, so it is looked up at run time. Null when missing or once it stops ticking.
+    DWORD(WINAPI* clockWait_)(UINT count, const HANDLE* handles, DWORD timeoutMs) = nullptr;
+    double tickMs_ = 0.0;  // Measured gap between compositor ticks.
 };
