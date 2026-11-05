@@ -1,6 +1,7 @@
 #include "core/menu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "imgui.h"
@@ -132,6 +133,12 @@ void DrawTiming(MenuContext& ctx, MenuActions& actions) {
             changed |= ImGui::InputDouble("##refresh", &t.refreshHz, 0.0, 0.0, "%.2f Hz");
         }
     }
+
+    Label("Jitter");
+    const double jitterLo = 0.0, jitterHi = 90.0;
+    ImGui::SetNextItemWidth(-1.0f);
+    changed |= ImGui::SliderScalar("##jitter", ImGuiDataType_Double, &t.jitterPct, &jitterLo,
+                                   &jitterHi, "%.0f%%");
 
     if (changed) {
         ClampTiming(t);
@@ -369,6 +376,7 @@ void ClampTiming(TimingSettings& t) {
     t.offFrames = std::clamp(t.offFrames, 0, 9999);
     if (!(t.refreshHz > 0.0)) t.refreshHz = 60.0;
     t.refreshHz = std::min(t.refreshHz, 9999.0);
+    t.jitterPct = std::isfinite(t.jitterPct) ? std::clamp(t.jitterPct, 0.0, 90.0) : 0.0;
 }
 
 MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {

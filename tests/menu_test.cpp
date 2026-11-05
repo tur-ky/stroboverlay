@@ -119,3 +119,25 @@ TEST(menu_offers_a_way_to_quit) {
     frame.Draw(ctx, MenuSection::Display, &labels);
     CHECK(Contains(labels, "Quit"));
 }
+
+TEST(timing_has_a_jitter_slider_in_both_modes) {
+    for (TimingMode mode : {TimingMode::Ms, TimingMode::Frames}) {
+        Frame frame;
+        AppSettings settings;
+        settings.strobe.timing.mode = mode;
+        MenuContext ctx = MakeContext(settings);
+        std::vector<std::string> labels;
+        frame.Draw(ctx, MenuSection::Timing, &labels);
+        CHECK(Contains(labels, "Jitter"));
+    }
+}
+
+TEST(clamp_limits_jitter) {
+    TimingSettings t;
+    t.jitterPct = 150;
+    ClampTiming(t);
+    CHECK(t.jitterPct == 90.0);
+    t.jitterPct = -5;
+    ClampTiming(t);
+    CHECK(t.jitterPct == 0.0);
+}

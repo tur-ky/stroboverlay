@@ -57,13 +57,48 @@ TEST(tiny_durations_get_a_floor) {
     CHECK(d.visibleMs == 0.0);
 }
 
-TEST(resolve_carries_frame_length) {
+TEST(resolve_carries_frame_length_and_jitter) {
     TimingSettings t;
     t.mode = TimingMode::Frames;
     t.refreshHz = 400;
-    CHECK_NEAR(ResolveDurations(t).frameMs, 2.5, 1e-9);
+    t.jitterPct = 25;
+    Durations d = ResolveDurations(t);
+    CHECK_NEAR(d.frameMs, 2.5, 1e-9);
+    CHECK_NEAR(d.jitterPct, 25.0, 1e-9);
     t.mode = TimingMode::Ms;
-    CHECK(ResolveDurations(t).frameMs == 0.0);
+    t.jitterPct = 500;
+    d = ResolveDurations(t);
+    CHECK(d.frameMs == 0.0);
+    CHECK_NEAR(d.jitterPct, 90.0, 1e-9);
+    t.jitterPct = NAN;
+    CHECK(ResolveDurations(t).jitterPct == 0.0);
+}
+
+TEST(jitter_is_uniform_and_symmetric_in_ms) {
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, 0.0, 0.0), 80.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, 0.5, 0.0), 100.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, 1.0, 0.0), 120.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(100.0, 0.0, 0.0, 0.0), 100.0, 1e-9);
+}
+
+TEST(jitter_keeps_zero_and_the_ms_floor) {
+    CHECK(ApplyJitter(0.0, 50.0, 0.9, 0.0) == 0.0);
+    CHECK(ApplyJitter(0.0, 50.0, 0.9, 2.5) == 0.0);
+    CHECK_NEAR(ApplyJitter(0.1, 90.0, 0.0, 0.0), 0.1, 1e-9);
+}
+
+TEST(jitter_in_frames_rounds_to_whole_frames_of_at_least_one) {
+    CHECK_NEAR(ApplyJitter(25.0, 20.0, 1.0, 2.5), 30.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(25.0, 20.0, 0.0, 2.5), 20.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(25.0, 20.0, 0.52, 2.5), 25.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(2.5, 90.0, 0.0, 2.5), 2.5, 1e-9);
+    CHECK_NEAR(ApplyJitter(2.5, 90.0, 0.999, 2.5), 5.0, 1e-9);
+}
+
+TEST(jitter_tolerates_a_bad_random_value) {
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, -4.0, 0.0), 80.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, 7.0, 0.0), 120.0, 1e-9);
+    CHECK_NEAR(ApplyJitter(100.0, 20.0, NAN, 0.0), 100.0, 1e-9);
 }
 
 TEST(deadline_adds_up_without_drift) {

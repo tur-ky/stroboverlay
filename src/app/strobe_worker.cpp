@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <random>
 
 #include "version.h"
 
@@ -144,6 +145,8 @@ void StrobeWorker::Run() {
         clockWait_ = reinterpret_cast<decltype(clockWait_)>(
             GetProcAddress(dcomp, "DCompositionWaitForCompositorClock"));
     }
+    std::mt19937 rng{std::random_device{}()};
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
 
     bool shown = false;
     // DwmFlush is the rate limit on the timer path. Ticks limit it on the clock path.
@@ -164,7 +167,7 @@ void StrobeWorker::Run() {
 
     const auto runPhase = [&](bool strobing, const Durations& d, double baseMs,
                               const wchar_t* name) -> bool {
-        const double ms = baseMs;
+        const double ms = ApplyJitter(baseMs, d.jitterPct, unit(rng), d.frameMs);
         const bool useClock = d.frameMs > 0.0 && clockWait_;
 
         // Stamp before the flip, so a phase is measured flip to flip.
