@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "core/menu_widgets.h"
+#include "core/progress_view.h"
 #include "imgui.h"
 
 std::vector<std::string>* g_menuTextLog = nullptr;
@@ -309,6 +311,9 @@ void DrawContent(MenuContext& ctx, MenuSection section, MenuActions& actions) {
         case MenuSection::Display:
             DrawDisplay(ctx, actions);
             break;
+        case MenuSection::Progress:
+            DrawProgress(ctx, actions);
+            break;
     }
 }
 
@@ -353,6 +358,11 @@ float MenuScaleForDpi(unsigned dpi) {
     return dpi / 96.0f;
 }
 
+void MenuLabel(const char* text) { Label(text); }
+void MenuHint(const char* text) { Hint(text); }
+bool MenuButton(const char* text) { return LoggedButton(text); }
+bool MenuSegment(const char* text, bool active) { return Segment(text, active); }
+
 bool ConfirmState::Request(const std::wstring& name) {
     if (pending == name) {
         pending.clear();
@@ -372,6 +382,7 @@ void ClampTiming(TimingSettings& t) {
 }
 
 MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {
+    if (ctx.progress && ctx.progress->testRunning) return DrawRunningTest(ctx);
     MenuActions actions;
     const float scale = ctx.dpiScale;
     const ImVec2 size(kPanelWidth * scale, kPanelHeight * scale);

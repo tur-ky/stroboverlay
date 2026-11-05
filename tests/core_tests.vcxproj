@@ -42,6 +42,8 @@
     <ClCompile Include="monitors_test.cpp" />
     <ClCompile Include="menu_test.cpp" />
     <ClCompile Include="process_probe_test.cpp" />
+    <ClCompile Include="anticipation_test_test.cpp" />
+    <ClCompile Include="score_history_test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\src\core\core.vcxproj"><Project>{8D1F4B7A-2C63-4E2F-9B0D-3A7C5E1F6A10}</Project></ProjectReference>

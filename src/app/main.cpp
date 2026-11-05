@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <windows.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -14,9 +15,12 @@
 #include "app/notify.h"
 #include "app/overlay_window.h"
 #include "app/strobe_worker.h"
+#include "core/anticipation_test.h"
 #include "core/image_compose.h"
+#include "core/local_time.h"
 #include "core/monitors.h"
 #include "core/process_probe.h"
+#include "core/score_history.h"
 #include "core/settings.h"
 #include "version.h"
 
@@ -31,6 +35,18 @@ std::wstring ExeDir() {
     wchar_t* slash = wcsrchr(path, L'\\');
     if (slash) slash[1] = L'\0';
     return path;
+}
+
+// Test timing comes from QPC, read where the input message arrives.
+double TestNow() {
+    static const double perSecond = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) / perSecond;
 }
 
 class App {
@@ -57,6 +73,9 @@ private:
     void ApplyMonitor();
     void RefreshMonitors();
     void RegisterHotkeys();
+    void StartTest();
+    void UpdateTest();
+    void FinishTest();
     bool RecoverDevice();
     bool HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result);
 
@@ -76,6 +95,8 @@ private:
     bool importing_ = false;
     bool canReopenMenu_ = true;
     HWND previousForeground_ = nullptr;
+    ProgressState progress_;
+    std::unique_ptr<AnticipationTest> test_;
 };
 
 bool App::Init(HINSTANCE instance) {
@@ -107,6 +128,7 @@ bool App::Init(HINSTANCE instance) {
         return false;
     }
     worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+    progress_.scores = LoadScores(exeDir_ + L"stats\test_scores.csv");
 
     RegisterHotkeys();
     OpenMenu();
@@ -138,6 +160,7 @@ void App::ToggleStrobe() {
         ShowDesktopNotice(window_.Handle(), L"Stroboverlay",
                           L"FACEIT is running, so the overlay may not show.");
     }
+    if (next) test_.reset();  // The strobe would cover it.
     worker_.SetRunning(next);
     if (!next) DwmFlush();
     UpdateVisibility();
@@ -159,6 +182,7 @@ void App::CloseMenu() {
     // With no hotkey left to get back, the menu is the only way to stop the strobe.
     if (!menuOpen_ || !canReopenMenu_) return;
     menuOpen_ = false;
+    test_.reset();
     renderer_.ShowMenuLayer(false);
     window_.SetMenuInteractive(false);
     UpdateVisibility();
@@ -170,6 +194,7 @@ void App::CloseMenu() {
 
 void App::DrawMenuFrame() {
     if (renderer_.DeviceLost() && !RecoverDevice()) return;
+    UpdateTest();
     MenuContext ctx;
     ctx.settings = &settings_;
     ctx.running = worker_.Running();
@@ -185,6 +210,7 @@ void App::DrawMenuFrame() {
         if (!ctx.warning.empty()) ctx.warning += L" ";
         ctx.warning += *text;
     }
+    ctx.progress = &progress_;
     ctx.thumbnail = [this](const std::wstring& file) -> void* { return assets_.Thumbnail(file); };
 
     const StrobeSettings before = settings_.strobe;
@@ -202,6 +228,8 @@ void App::DrawMenuFrame() {
         if (NeedsRecompose(before, settings_.strobe)) Recompose();
     }
     HandleProfiles(actions);
+    if (actions.progress.startTest) StartTest();
+    if (actions.progress.cancelTest) test_.reset();
     if (!actions.selectMonitor.empty()) {
         settings_.monitor = actions.selectMonitor;
         RefreshMonitors();
@@ -209,6 +237,39 @@ void App::DrawMenuFrame() {
     if (actions.toggleStrobe) ToggleStrobe();
     if (actions.closeMenu) CloseMenu();
     if (actions.quit) Quit();
+}
+
+void App::StartTest() {
+    // Never start or stop the strobe from here: with it running, the test stays off.
+    if (worker_.Running() || test_ || !menuOpen_) return;
+    LARGE_INTEGER seed;
+    QueryPerformanceCounter(&seed);
+    test_ = std::make_unique<AnticipationTest>(static_cast<uint32_t>(seed.QuadPart));
+    test_->Start(TestNow());
+    progress_.newBest = false;
+}
+
+void App::UpdateTest() {
+    progress_.testRunning = false;
+    if (!test_) return;
+    const double now = TestNow();
+    test_->Update(now);
+    if (test_->Finished()) {
+        FinishTest();
+        return;
+    }
+    progress_.testRunning = true;
+    progress_.testView = test_->View(now);
+}
+
+void App::FinishTest() {
+    const ScoreRow row = MakeScoreRow(FormatLocalSeconds(NowLocalSeconds()), test_->Score(),
+                                      monitor_.refreshHz);
+    progress_.newBest = IsNewBest(progress_.scores, row);
+    const std::wstring path = exeDir_ + L"stats\test_scores.csv";
+    AppendScore(path, row);
+    progress_.scores = LoadScores(path);
+    test_.reset();
 }
 
 void App::ApplyMonitor() {
@@ -270,6 +331,7 @@ bool App::RecoverDevice() {
 void App::Quit() {
     // Stop now rather than on the way out: a modal dialog may be holding the loop.
     worker_.SetRunning(false);
+    test_.reset();
     window_.SetVisible(false);
     quit_ = true;
     PostQuitMessage(0);
@@ -295,6 +357,13 @@ bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
         case WM_CLOSE:
             Quit();
             return true;
+        case WM_LBUTTONDOWN:
+            if (test_) test_->Click(TestNow());
+            return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
+        case WM_KEYDOWN:
+            // Bit 30 is set on auto-repeat, which isn't a new press.
+            if (test_ && wp == VK_SPACE && !(lp & (1 << 30))) test_->Click(TestNow());
+            return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
         case WM_TIMER:
             if (!quit_ && renderer_.DeviceLost()) RecoverDevice();
             return true;
@@ -384,7 +453,9 @@ int App::Run() {
         if (quit_ || !menuOpen_) continue;
         DrawMenuFrame();
         // About 60 fps is plenty for the menu, and input wakes it early.
-        MsgWaitForMultipleObjects(0, nullptr, FALSE, kMenuFrameMs, QS_ALLINPUT);
+        // A test must not sleep: the frame's own vsync wait paces it, and sleeping here would
+        // round every click time to the sleep.
+        if (!test_) MsgWaitForMultipleObjects(0, nullptr, FALSE, kMenuFrameMs, QS_ALLINPUT);
     }
     return 0;
 }
@@ -395,6 +466,7 @@ void App::Save() {
 
 void App::Shutdown() {
     worker_.Stop();
+    test_.reset();
     Save();
     UnregisterHotKey(window_.Handle(), kToggle);
     UnregisterHotKey(window_.Handle(), kPanic);
