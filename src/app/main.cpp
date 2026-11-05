@@ -41,6 +41,9 @@ public:
 
 private:
     void ToggleStrobe();
+    void SyncRunning();
+    void UpdateTray();
+    void OnTrayMenu();
     void UpdateVisibility();
     void OpenMenu();
     void CloseMenu();
@@ -71,6 +74,9 @@ private:
     AssetStore assets_;
     std::vector<std::wstring> images_, masks_, profiles_;
     std::wstring warning_, displayWarning_, hotkeyWarning_;
+    HWND trayOwner_ = nullptr;
+    UINT taskbarCreated_ = 0;
+    bool strobeWanted_ = false;
     bool menuOpen_ = false;
     bool quit_ = false;
     bool importing_ = false;
@@ -95,6 +101,9 @@ bool App::Init(HINSTANCE instance) {
         return HandleWindowMessage(msg, wp, lp, result);
     };
     if (!window_.Create(instance, rc, handler)) return false;
+    trayOwner_ = CreateTrayMenuOwner(instance);
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    AddTrayIcon(window_.Handle(), L"strobe off");
     if (!renderer_.Init(window_.Handle(), w, h)) return false;
     assets_.Init(exeDir_, renderer_.Device());
     RefreshAssets();
@@ -132,15 +141,35 @@ void App::RegisterHotkeys() {
     ShowDesktopNotice(window_.Handle(), L"Stroboverlay", hotkeyWarning_.c_str());
 }
 
+void App::SyncRunning() {
+    const bool wasRunning = worker_.Running();
+    worker_.SetRunning(strobeWanted_);
+    if (wasRunning && !strobeWanted_) DwmFlush();
+    UpdateVisibility();
+    UpdateTray();
+}
+
+void App::UpdateTray() {
+    SetTrayStatus(window_.Handle(), strobeWanted_ ? L"strobe on" : L"strobe off");
+}
+
+void App::OnTrayMenu() {
+    if (importing_) return;
+    const TrayChoice choice = ShowTrayMenu(trayOwner_, strobeWanted_);
+    if (quit_) return;
+    if (choice == TrayChoice::OpenMenu) OpenMenu();
+    if (choice == TrayChoice::ToggleStrobe) ToggleStrobe();
+    if (choice == TrayChoice::Quit) Quit();
+}
+
 void App::ToggleStrobe() {
-    bool next = !worker_.Running();
+    bool next = !strobeWanted_;
     if (next && IsProcessRunning({L"faceitclient.exe", L"faceitservice.exe"})) {
         ShowDesktopNotice(window_.Handle(), L"Stroboverlay",
                           L"FACEIT is running, so the overlay may not show.");
     }
-    worker_.SetRunning(next);
-    if (!next) DwmFlush();
-    UpdateVisibility();
+    strobeWanted_ = next;
+    SyncRunning();
 }
 
 void App::OpenMenu() {
@@ -172,7 +201,7 @@ void App::DrawMenuFrame() {
     if (renderer_.DeviceLost() && !RecoverDevice()) return;
     MenuContext ctx;
     ctx.settings = &settings_;
-    ctx.running = worker_.Running();
+    ctx.running = strobeWanted_;
     ctx.monitors = monitors_;
     ctx.dpiScale = MenuScaleForDpi(GetDpiForWindow(window_.Handle()));
     ctx.detectedHz = monitor_.refreshHz;
@@ -269,6 +298,7 @@ bool App::RecoverDevice() {
 
 void App::Quit() {
     // Stop now rather than on the way out: a modal dialog may be holding the loop.
+    strobeWanted_ = false;
     worker_.SetRunning(false);
     window_.SetVisible(false);
     quit_ = true;
@@ -288,6 +318,11 @@ void App::HandleHotkey(WPARAM id) {
 }
 
 bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
+    if (msg == taskbarCreated_ && msg != 0) {
+        // Explorer restarted and dropped every tray icon.
+        AddTrayIcon(window_.Handle(), strobeWanted_ ? L"strobe on" : L"strobe off");
+        return true;
+    }
     switch (msg) {
         case WM_HOTKEY:
             HandleHotkey(wp);
@@ -308,10 +343,8 @@ bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
             menu_.SetDpiScale(MenuScaleForDpi(HIWORD(wp)));
             return true;
         case kNoticeMessage:
-            if (LOWORD(lp) == NIN_BALLOONHIDE || LOWORD(lp) == NIN_BALLOONTIMEOUT ||
-                LOWORD(lp) == NIN_BALLOONUSERCLICK) {
-                RemoveDesktopNotice(window_.Handle());
-            }
+            if (LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT) OpenMenu();
+            if (LOWORD(lp) == WM_CONTEXTMENU) OnTrayMenu();
             return true;
         default:
             return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
@@ -400,7 +433,8 @@ void App::Shutdown() {
     UnregisterHotKey(window_.Handle(), kPanic);
     UnregisterHotKey(window_.Handle(), kShowGui);
     menu_.Shutdown();
-    RemoveDesktopNotice(window_.Handle());
+    RemoveTrayIcon(window_.Handle());
+    if (trayOwner_) DestroyWindow(trayOwner_);
     window_.Destroy();
 }
 
