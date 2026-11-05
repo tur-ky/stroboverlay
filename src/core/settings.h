@@ -8,6 +8,7 @@
 #include "core/strobe_clock.h"
 
 enum class FillKind { Color, Image };
+enum class MaskSource { Image, Shape };
 
 // Everything a profile stores. Paths are relative to the exe folder.
 struct StrobeSettings {
@@ -19,6 +20,13 @@ struct StrobeSettings {
     bool maskEnabled = false;
     std::wstring maskFile;
     bool maskInvert = false;
+    // Shape source: percentages of the monitor height. Strength scales the whole
+    // mask. noShape is a uniform dim with no clear area.
+    MaskSource maskSource = MaskSource::Image;
+    int maskRadiusPct = 6;
+    int maskFeatherPct = 3;
+    int maskStrengthPct = 100;
+    bool maskNoShape = false;
 };
 
 struct Hotkey {

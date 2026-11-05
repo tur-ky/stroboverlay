@@ -119,3 +119,22 @@ TEST(menu_offers_a_way_to_quit) {
     frame.Draw(ctx, MenuSection::Display, &labels);
     CHECK(Contains(labels, "Quit"));
 }
+
+TEST(shape_mask_panel_offers_presets_and_sliders) {
+    Frame frame;
+    AppSettings settings;
+    settings.strobe.maskSource = MaskSource::Shape;
+    MenuContext ctx = MakeContext(settings);
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Mask, &labels);
+    for (const char* text : {"Crosshair", "Tunnel", "Peripheral", "Even dim", "Size", "Soft edge",
+                             "Strength"}) {
+        CHECK(Contains(labels, text));
+    }
+    CHECK(!Contains(labels, "Import mask"));
+    settings.strobe.maskNoShape = true;
+    labels.clear();
+    frame.Draw(ctx, MenuSection::Mask, &labels);
+    CHECK(!Contains(labels, "Size"));
+    CHECK(Contains(labels, "Strength"));
+}

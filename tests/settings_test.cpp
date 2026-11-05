@@ -248,3 +248,76 @@ TEST(no_file_chosen_falls_back_without_a_warning) {
     CHECK(s.fill == FillKind::Color);
     CHECK(!s.maskEnabled);
 }
+
+TEST(shape_mask_settings_round_trip) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    AppSettings a;
+    a.strobe.maskSource = MaskSource::Shape;
+    a.strobe.maskRadiusPct = 17;
+    a.strobe.maskFeatherPct = 9;
+    a.strobe.maskStrengthPct = 63;
+    a.strobe.maskNoShape = true;
+    SaveAppSettings(p, a);
+    AppSettings b = LoadAppSettings(p);
+    CHECK(b.strobe.maskSource == MaskSource::Shape);
+    CHECK(b.strobe.maskRadiusPct == 17);
+    CHECK(b.strobe.maskFeatherPct == 9);
+    CHECK(b.strobe.maskStrengthPct == 63);
+    CHECK(b.strobe.maskNoShape);
+
+    std::wstring prof = MakeTempDir() + L"prof.ini";
+    SaveProfile(prof, a.strobe);
+    StrobeSettings c = LoadProfile(prof, StrobeSettings());
+    CHECK(c.maskSource == MaskSource::Shape);
+    CHECK(c.maskRadiusPct == 17);
+    CHECK(c.maskNoShape);
+}
+
+TEST(old_mask_section_loads_as_image_source) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[mask]\r\nenabled=1\r\nfile=masks\\m.png\r\ninvert=1\r\n");
+    AppSettings s = LoadAppSettings(p);
+    CHECK(s.strobe.maskEnabled);
+    CHECK(s.strobe.maskInvert);
+    CHECK(s.strobe.maskFile == L"masks\\m.png");
+    CHECK(s.strobe.maskSource == MaskSource::Image);
+    CHECK(s.strobe.maskRadiusPct == 6);
+    CHECK(s.strobe.maskStrengthPct == 100);
+    CHECK(!s.strobe.maskNoShape);
+}
+
+TEST(shape_mask_values_out_of_range_fall_back) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[mask]\r\nradius_pct=500\r\nstrength_pct=-3\r\n");
+    AppSettings s = LoadAppSettings(p);
+    CHECK(s.strobe.maskRadiusPct == 6);
+    CHECK(s.strobe.maskStrengthPct == 100);
+}
+
+TEST(shape_mask_is_not_turned_off_for_a_missing_file) {
+    std::wstring dir = MakeTempDir();
+    StrobeSettings s;
+    s.maskEnabled = true;
+    s.maskSource = MaskSource::Shape;
+    s.maskFile = L"masks\\gone.png";
+    CHECK(ProbeMissingAssets(dir, s).empty());
+    CHECK(s.maskEnabled);
+}
+
+TEST(recompose_on_every_shape_field) {
+    StrobeSettings a, b = a;
+    b.maskSource = MaskSource::Shape;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskRadiusPct = a.maskRadiusPct + 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskFeatherPct = a.maskFeatherPct + 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskStrengthPct = a.maskStrengthPct - 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskNoShape = true;
+    CHECK(NeedsRecompose(a, b));
+}
