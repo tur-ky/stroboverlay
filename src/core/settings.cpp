@@ -71,6 +71,18 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     std::wstring mask = ReadString(file, L"mask", L"file");
     if (!mask.empty()) s.maskFile = mask;
     s.maskInvert = ReadFlag(file, L"mask", L"invert", s.maskInvert);
+
+    SessionPlan& p = s.session;
+    p.ramp = ReadFlag(file, L"session", L"ramp", p.ramp);
+    p.minutes = ReadInt(file, L"session", L"minutes", 1, 601, p.minutes);
+    p.steps = ReadInt(file, L"session", L"steps", 1, 101, p.steps);
+    p.strobeFrom = ReadDouble(file, L"session", L"strobe_from", -1e-9, 100000.0, p.strobeFrom);
+    p.strobeTo = ReadDouble(file, L"session", L"strobe_to", -1e-9, 100000.0, p.strobeTo);
+    p.visibleFrom = ReadDouble(file, L"session", L"visible_from", -1e-9, 100000.0, p.visibleFrom);
+    p.visibleTo = ReadDouble(file, L"session", L"visible_to", -1e-9, 100000.0, p.visibleTo);
+    p.workSeconds = ReadInt(file, L"session", L"work_seconds", 1, 3601, p.workSeconds);
+    p.restSeconds = ReadInt(file, L"session", L"rest_seconds", 0, 3601, p.restSeconds);
+    ClampSession(p);
     return s;
 }
 
@@ -103,6 +115,17 @@ static void WriteStrobe(const std::wstring& file, const StrobeSettings& s) {
     WriteValue(file, L"mask", L"enabled", s.maskEnabled ? L"1" : L"0");
     WriteValue(file, L"mask", L"file", s.maskFile);
     WriteValue(file, L"mask", L"invert", s.maskInvert ? L"1" : L"0");
+
+    const SessionPlan& p = s.session;
+    WriteValue(file, L"session", L"ramp", p.ramp ? L"1" : L"0");
+    WriteValue(file, L"session", L"minutes", std::to_wstring(p.minutes));
+    WriteValue(file, L"session", L"steps", std::to_wstring(p.steps));
+    WriteValue(file, L"session", L"strobe_from", FormatDouble(p.strobeFrom));
+    WriteValue(file, L"session", L"strobe_to", FormatDouble(p.strobeTo));
+    WriteValue(file, L"session", L"visible_from", FormatDouble(p.visibleFrom));
+    WriteValue(file, L"session", L"visible_to", FormatDouble(p.visibleTo));
+    WriteValue(file, L"session", L"work_seconds", std::to_wstring(p.workSeconds));
+    WriteValue(file, L"session", L"rest_seconds", std::to_wstring(p.restSeconds));
 }
 
 static void ReadHotkey(const std::wstring& file, const wchar_t* key, Hotkey& hotkey) {
@@ -119,12 +142,14 @@ AppSettings LoadAppSettings(const std::wstring& iniPath) {
     ReadHotkey(iniPath, L"toggle", s.toggle);
     ReadHotkey(iniPath, L"panic", s.panic);
     ReadHotkey(iniPath, L"showgui", s.showGui);
+    s.levelsSeeded = ReadFlag(iniPath, L"profiles", L"levels_seeded", false);
     return s;
 }
 
 void SaveAppSettings(const std::wstring& iniPath, const AppSettings& settings) {
     WriteStrobe(iniPath, settings.strobe);
     WriteValue(iniPath, L"display", L"monitor", settings.monitor);
+    WriteValue(iniPath, L"profiles", L"levels_seeded", settings.levelsSeeded ? L"1" : L"0");
 }
 
 StrobeSettings LoadProfile(const std::wstring& path, const StrobeSettings& base) {

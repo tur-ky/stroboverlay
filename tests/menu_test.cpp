@@ -119,3 +119,35 @@ TEST(menu_offers_a_way_to_quit) {
     frame.Draw(ctx, MenuSection::Display, &labels);
     CHECK(Contains(labels, "Quit"));
 }
+
+TEST(session_section_offers_start_and_shows_progress) {
+    Frame frame;
+    AppSettings settings;
+    MenuContext ctx = MakeContext(settings);
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Session, &labels);
+    CHECK(Contains(labels, "Start session"));
+    CHECK(Contains(labels, "Start strobe"));
+
+    labels.clear();
+    ctx.sessionActive = true;
+    ctx.sessionStep = 2;
+    ctx.sessionSteps = 8;
+    ctx.sessionSecondsLeft = 252.0;
+    frame.Draw(ctx, MenuSection::Session, &labels);
+    CHECK(Contains(labels, "Step 3 of 8, 4:12 left"));
+    CHECK(!Contains(labels, "Start session"));
+}
+
+TEST(resting_session_still_offers_a_stop_button) {
+    Frame frame;
+    AppSettings settings;
+    MenuContext ctx = MakeContext(settings);
+    ctx.sessionActive = true;
+    ctx.sessionResting = true;
+    ctx.running = false;  // The strobe is off during a rest.
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Timing, &labels);
+    CHECK(Contains(labels, "Stop session"));
+    CHECK(!Contains(labels, "Start strobe"));
+}

@@ -15,8 +15,10 @@
 #include "app/overlay_window.h"
 #include "app/strobe_worker.h"
 #include "core/image_compose.h"
+#include "core/levels.h"
 #include "core/monitors.h"
 #include "core/process_probe.h"
+#include "core/session_plan.h"
 #include "core/settings.h"
 #include "version.h"
 
@@ -24,6 +26,10 @@ namespace {
 
 enum HotkeyId { kToggle = 1, kPanic = 2, kShowGui = 3 };
 const DWORD kMenuFrameMs = 16;
+// Timer 1 on the overlay window is the topmost check. A timer message is dispatched in every
+// loop, including the idle one and the import dialog, so a session never needs the menu.
+const UINT_PTR kSessionTimer = 2;
+const UINT kSessionTickMs = 250;
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH] = {0};
@@ -41,6 +47,13 @@ public:
 
 private:
     void ToggleStrobe();
+    void SetStrobeWanted(bool wanted);
+    void SyncRunning();
+    void ApplyDurations();
+    void StartSession();
+    void EndSession();
+    void SessionTick();
+    void LoadProfileByName(const std::wstring& name);
     void UpdateVisibility();
     void OpenMenu();
     void CloseMenu();
@@ -75,12 +88,24 @@ private:
     bool quit_ = false;
     bool importing_ = false;
     bool canReopenMenu_ = true;
+    bool strobeWanted_ = false;
+    bool resting_ = false;
+    bool focusPaused_ = false;
+    // A session keeps its own copy of the plan and timing. Writing ramp values into
+    // settings_.strobe would save them to config.ini and make the sliders jump.
+    bool sessionActive_ = false;
+    SessionPlan sessionPlan_;
+    TimingSettings sessionBase_;
+    SessionState sessionState_;
+    double sessionElapsed_ = 0.0;
+    ULONGLONG sessionLastTick_ = 0;
     HWND previousForeground_ = nullptr;
 };
 
 bool App::Init(HINSTANCE instance) {
     exeDir_ = ExeDir();
     settings_ = LoadAppSettings(exeDir_ + L"config.ini");
+    if (SeedLevelProfiles(exeDir_ + L"profiles\\", settings_)) Save();
     monitors_ = EnumerateMonitors();
     if (monitors_.empty()) return false;
     monitor_ = PickMonitor(monitors_, settings_.monitor);
@@ -106,7 +131,7 @@ bool App::Init(HINSTANCE instance) {
     if (!worker_.Start([this](bool show) { renderer_.ShowStrobe(show); }, exeDir_ + L"logs\\")) {
         return false;
     }
-    worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+    ApplyDurations();
 
     RegisterHotkeys();
     OpenMenu();
@@ -133,14 +158,92 @@ void App::RegisterHotkeys() {
 }
 
 void App::ToggleStrobe() {
-    bool next = !worker_.Running();
-    if (next && IsProcessRunning({L"faceitclient.exe", L"faceitservice.exe"})) {
+    if (sessionActive_) {
+        // Any stop ends the session, including one in a rest where the worker is idle.
+        strobeWanted_ = false;
+        EndSession();
+        return;
+    }
+    SetStrobeWanted(!strobeWanted_);
+}
+
+void App::SetStrobeWanted(bool wanted) {
+    if (wanted && !strobeWanted_ && IsProcessRunning({L"faceitclient.exe", L"faceitservice.exe"})) {
         ShowDesktopNotice(window_.Handle(), L"Stroboverlay",
                           L"FACEIT is running, so the overlay may not show.");
     }
-    worker_.SetRunning(next);
-    if (!next) DwmFlush();
+    strobeWanted_ = wanted;
+    SyncRunning();
+}
+
+// The one place that starts and stops the worker.
+void App::SyncRunning() {
+    const bool run = strobeWanted_ && !resting_ && !focusPaused_;
+    const bool wasRunning = worker_.Running();
+    worker_.SetRunning(run);
+    if (!run && wasRunning) DwmFlush();
     UpdateVisibility();
+}
+
+// The one place that sets durations, so a slider, a monitor change or a profile load
+// can't stomp a running ramp.
+void App::ApplyDurations() {
+    if (!sessionActive_) {
+        worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+        return;
+    }
+    StrobeSettings stepped = settings_.strobe;
+    stepped.timing = sessionState_.timing;
+    worker_.SetDurations(StrobeDurations(stepped, monitor_.refreshHz));
+}
+
+void App::StartSession() {
+    if (sessionActive_) return;
+    sessionPlan_ = settings_.strobe.session;
+    ClampSession(sessionPlan_);
+    sessionBase_ = settings_.strobe.timing;
+    sessionElapsed_ = 0.0;
+    sessionLastTick_ = GetTickCount64();
+    sessionState_ = EvaluateSession(sessionPlan_, sessionBase_, 0.0);
+    sessionActive_ = true;
+    resting_ = !sessionState_.strobing;
+    ApplyDurations();
+    SetTimer(window_.Handle(), kSessionTimer, kSessionTickMs, nullptr);
+    SetStrobeWanted(true);
+}
+
+void App::EndSession() {
+    if (!sessionActive_) return;
+    KillTimer(window_.Handle(), kSessionTimer);
+    // The strobe stays as it is right now, so one that is resting stays off.
+    if (resting_) strobeWanted_ = false;
+    sessionActive_ = false;
+    resting_ = false;
+    ApplyDurations();
+    SyncRunning();
+}
+
+void App::SessionTick() {
+    if (!sessionActive_) return;
+    // Time paused on focus loss doesn't count, so only add it while running freely.
+    const ULONGLONG now = GetTickCount64();
+    if (!focusPaused_) sessionElapsed_ += (now - sessionLastTick_) / 1000.0;
+    sessionLastTick_ = now;
+
+    const SessionState next = EvaluateSession(sessionPlan_, sessionBase_, sessionElapsed_);
+    if (next.finished) {
+        strobeWanted_ = false;
+        EndSession();
+        ShowDesktopNotice(window_.Handle(), L"Stroboverlay", L"Session finished. Strobe stopped.");
+        return;
+    }
+    const bool stepChanged = next.step != sessionState_.step;
+    sessionState_ = next;
+    if (stepChanged) ApplyDurations();
+    if (resting_ == next.strobing) {
+        resting_ = !next.strobing;
+        SyncRunning();
+    }
 }
 
 void App::OpenMenu() {
@@ -173,6 +276,11 @@ void App::DrawMenuFrame() {
     MenuContext ctx;
     ctx.settings = &settings_;
     ctx.running = worker_.Running();
+    ctx.sessionActive = sessionActive_;
+    ctx.sessionResting = resting_;
+    ctx.sessionStep = sessionState_.step;
+    ctx.sessionSteps = sessionPlan_.steps;
+    ctx.sessionSecondsLeft = sessionState_.secondsLeft;
     ctx.monitors = monitors_;
     ctx.dpiScale = MenuScaleForDpi(GetDpiForWindow(window_.Handle()));
     ctx.detectedHz = monitor_.refreshHz;
@@ -198,7 +306,7 @@ void App::DrawMenuFrame() {
         actions.strobeSettingsChanged = true;
     }
     if (actions.strobeSettingsChanged) {
-        worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+        ApplyDurations();
         if (NeedsRecompose(before, settings_.strobe)) Recompose();
     }
     HandleProfiles(actions);
@@ -207,6 +315,7 @@ void App::DrawMenuFrame() {
         RefreshMonitors();
     }
     if (actions.toggleStrobe) ToggleStrobe();
+    if (actions.startSession) StartSession();
     if (actions.closeMenu) CloseMenu();
     if (actions.quit) Quit();
 }
@@ -217,7 +326,7 @@ void App::ApplyMonitor() {
     window_.Place(rc);
     renderer_.Resize(rc.right - rc.left, rc.bottom - rc.top);
     Recompose();
-    worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+    ApplyDurations();
     menu_.SetDpiScale(MenuScaleForDpi(GetDpiForWindow(window_.Handle())));
 }
 
@@ -238,7 +347,7 @@ void App::RefreshMonitors() {
     if (moved) {
         ApplyMonitor();
     } else {
-        worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
+        ApplyDurations();
     }
 }
 
@@ -269,6 +378,8 @@ bool App::RecoverDevice() {
 
 void App::Quit() {
     // Stop now rather than on the way out: a modal dialog may be holding the loop.
+    strobeWanted_ = false;
+    EndSession();
     worker_.SetRunning(false);
     window_.SetVisible(false);
     quit_ = true;
@@ -296,7 +407,11 @@ bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
             Quit();
             return true;
         case WM_TIMER:
-            if (!quit_ && renderer_.DeviceLost()) RecoverDevice();
+            if (wp == kSessionTimer) {
+                if (!quit_) SessionTick();
+            } else if (!quit_ && renderer_.DeviceLost()) {
+                RecoverDevice();
+            }
             return true;
         case kOpenMenuMessage:
             OpenMenu();
@@ -344,12 +459,16 @@ void App::HandleProfiles(const MenuActions& actions) {
         DeleteFileW(ProfilePath(actions.deleteProfile).c_str());
         RefreshAssets();
     }
-    if (!actions.loadProfile.empty()) {
-        settings_.strobe = LoadProfile(ProfilePath(actions.loadProfile), StrobeSettings{});
-        ClampTiming(settings_.strobe.timing);
-        worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
-        Recompose();
-    }
+    if (!actions.loadProfile.empty()) LoadProfileByName(actions.loadProfile);
+}
+
+void App::LoadProfileByName(const std::wstring& name) {
+    // A profile replaces the plan too, so a running session ends. The strobe stays as it is.
+    EndSession();
+    settings_.strobe = LoadProfile(ProfilePath(name), StrobeSettings{});
+    ClampTiming(settings_.strobe.timing);
+    ApplyDurations();
+    Recompose();
 }
 
 void App::ImportInto(const wchar_t* subdir, std::wstring& target) {

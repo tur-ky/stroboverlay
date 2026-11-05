@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "core/session_plan.h"
 #include "core/strobe_clock.h"
 
 enum class FillKind { Color, Image };
@@ -19,6 +20,7 @@ struct StrobeSettings {
     bool maskEnabled = false;
     std::wstring maskFile;
     bool maskInvert = false;
+    SessionPlan session;
 };
 
 struct Hotkey {
@@ -32,6 +34,7 @@ struct AppSettings {
     Hotkey toggle{MOD_CONTROL | MOD_SHIFT, '3'};
     Hotkey panic{MOD_CONTROL | MOD_SHIFT, '5'};
     Hotkey showGui{MOD_CONTROL | MOD_SHIFT, '1'};
+    bool levelsSeeded = false;  // Level 1 to 8 are written once, so deleting one sticks.
 };
 
 AppSettings LoadAppSettings(const std::wstring& iniPath);

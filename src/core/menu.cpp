@@ -33,6 +33,7 @@ const RailItem kRail[] = {
     {MenuSection::Mask, "\xEE\xA2\x90", "Mask"},
     {MenuSection::Profiles, "\xEE\xA3\xB1", "Profiles"},
     {MenuSection::Display, "\xEE\x9F\xB4", "Display"},
+    {MenuSection::Session, "\xEE\xA0\xA3", "Session"},
 };
 
 void Log(const char* text) {
@@ -292,6 +293,73 @@ void DrawDisplay(MenuContext& ctx, MenuActions& actions) {
     }
 }
 
+// A label with two number boxes beside it, for from and to or work and rest.
+const float kPairLabelWidth = 150.0f;
+
+bool PairRow(const char* label, const char* id, const char* format, double& a, double& b) {
+    const float scale = ImGui::GetStyle().FontScaleDpi;
+    Label(label);
+    ImGui::SameLine(kPairLabelWidth * scale);
+    ImGui::PushID(id);
+    const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+    bool changed = false;
+    ImGui::SetNextItemWidth(width);
+    changed |= ImGui::InputDouble("##a", &a, 0.0, 0.0, format);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(width);
+    changed |= ImGui::InputDouble("##b", &b, 0.0, 0.0, format);
+    ImGui::PopID();
+    return changed;
+}
+
+bool WholeRow(const char* label, const char* id, int& value) {
+    Label(label);
+    ImGui::SameLine(kPairLabelWidth * ImGui::GetStyle().FontScaleDpi);
+    ImGui::PushID(id);
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool changed = ImGui::InputInt("##value", &value, 0, 0);
+    ImGui::PopID();
+    return changed;
+}
+
+void DrawSession(MenuContext& ctx, MenuActions& actions) {
+    SessionPlan& p = ctx.settings->strobe.session;
+    const bool frames = ctx.settings->strobe.timing.mode == TimingMode::Frames;
+
+    if (ctx.sessionActive) {
+        char text[96];
+        const int left = static_cast<int>(ctx.sessionSecondsLeft + 0.5);
+        snprintf(text, sizeof(text), "Step %d of %d, %d:%02d left", ctx.sessionStep + 1,
+                 ctx.sessionSteps, left / 60, left % 60);
+        Label(text);
+        if (ctx.sessionResting) Hint("Resting. The game is visible until the next round.");
+        Hint("Stop it with the button below or your toggle hotkey.");
+        return;
+    }
+
+    bool changed = false;
+    Log("Ramp the timing");
+    changed |= ImGui::Checkbox("Ramp the timing", &p.ramp);
+    if (p.ramp) {
+        const char* format = frames ? "%.0f" : "%.1f";
+        changed |= PairRow("Strobe from, to", "strobe", format, p.strobeFrom, p.strobeTo);
+        changed |= PairRow("Game visible from, to", "visible", format, p.visibleFrom, p.visibleTo);
+        changed |= WholeRow("Steps", "steps", p.steps);
+        Hint(frames ? "Values are in frames." : "Values are in ms.");
+    }
+    changed |= WholeRow("Length (minutes)", "minutes", p.minutes);
+    double work = p.workSeconds, rest = p.restSeconds;
+    if (PairRow("Work, rest (seconds)", "interval", "%.0f", work, rest)) {
+        p.workSeconds = static_cast<int>(work);
+        p.restSeconds = static_cast<int>(rest);
+        changed = true;
+    }
+    Hint("Rest 0 means no breaks. Rests count toward the length.");
+    if (changed) ClampSession(p);
+
+    if (LoggedButton("Start session")) actions.startSession = true;
+}
+
 void DrawContent(MenuContext& ctx, MenuSection section, MenuActions& actions) {
     switch (section) {
         case MenuSection::Timing:
@@ -308,6 +376,9 @@ void DrawContent(MenuContext& ctx, MenuSection section, MenuActions& actions) {
             break;
         case MenuSection::Display:
             DrawDisplay(ctx, actions);
+            break;
+        case MenuSection::Session:
+            DrawSession(ctx, actions);
             break;
     }
 }
@@ -412,7 +483,9 @@ MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {
     ImGui::SetCursorPosY(buttonY);
     const float quitWidth = kQuitWidth * scale;
     const float startWidth = contentWidth - quitWidth - ImGui::GetStyle().ItemSpacing.x;
-    if (LoggedButton(ctx.running ? "Stop strobe" : "Start strobe", ImVec2(startWidth, 0.0f))) {
+    const char* toggleText = ctx.sessionActive ? "Stop session"
+                                               : (ctx.running ? "Stop strobe" : "Start strobe");
+    if (LoggedButton(toggleText, ImVec2(startWidth, 0.0f))) {
         actions.toggleStrobe = true;
     }
     ImGui::SameLine();

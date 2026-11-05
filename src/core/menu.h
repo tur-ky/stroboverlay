@@ -6,11 +6,15 @@
 #include "core/monitors.h"
 #include "core/settings.h"
 
-enum class MenuSection { Timing, Appearance, Mask, Profiles, Display };
+enum class MenuSection { Timing, Appearance, Mask, Profiles, Display, Session };
 
 struct MenuContext {
     AppSettings* settings = nullptr;
     bool running = false;
+    // A session can be resting, so the strobe is off while the session is still going.
+    bool sessionActive = false, sessionResting = false;
+    int sessionStep = 0, sessionSteps = 1;  // Step is zero based.
+    double sessionSecondsLeft = 0.0;
     std::vector<MonitorInfo> monitors;
     std::vector<std::wstring> images, masks, profiles;
     std::wstring warning;
@@ -23,7 +27,7 @@ struct MenuContext {
 
 struct MenuActions {
     bool strobeSettingsChanged = false, toggleStrobe = false, closeMenu = false, quit = false;
-    bool importImage = false, importMask = false;
+    bool importImage = false, importMask = false, startSession = false;
     std::wstring loadProfile, saveProfile, deleteProfile;
     std::wstring selectMonitor;
 };
