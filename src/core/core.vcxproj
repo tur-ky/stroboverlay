@@ -37,6 +37,7 @@
   <ItemGroup>
     <ClCompile Include="strobe_clock.cpp" />
     <ClCompile Include="settings.cpp" />
+    <ClCompile Include="focus.cpp" />
     <ClCompile Include="image_compose.cpp" />
     <ClCompile Include="monitors.cpp" />
     <ClCompile Include="menu.cpp" />

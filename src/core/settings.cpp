@@ -116,6 +116,7 @@ AppSettings LoadAppSettings(const std::wstring& iniPath) {
     defaults.refreshAuto = true;
     s.strobe = ReadStrobe(iniPath, defaults);
     s.monitor = ReadString(iniPath, L"display", L"monitor");
+    s.pauseOnFocusLoss = ReadFlag(iniPath, L"display", L"pause_on_focus_loss", s.pauseOnFocusLoss);
     ReadHotkey(iniPath, L"toggle", s.toggle);
     ReadHotkey(iniPath, L"panic", s.panic);
     ReadHotkey(iniPath, L"showgui", s.showGui);
@@ -125,6 +126,7 @@ AppSettings LoadAppSettings(const std::wstring& iniPath) {
 void SaveAppSettings(const std::wstring& iniPath, const AppSettings& settings) {
     WriteStrobe(iniPath, settings.strobe);
     WriteValue(iniPath, L"display", L"monitor", settings.monitor);
+    WriteValue(iniPath, L"display", L"pause_on_focus_loss", settings.pauseOnFocusLoss ? L"1" : L"0");
 }
 
 StrobeSettings LoadProfile(const std::wstring& path, const StrobeSettings& base) {

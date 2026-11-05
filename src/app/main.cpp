@@ -14,6 +14,7 @@
 #include "app/notify.h"
 #include "app/overlay_window.h"
 #include "app/strobe_worker.h"
+#include "core/focus.h"
 #include "core/image_compose.h"
 #include "core/monitors.h"
 #include "core/process_probe.h"
@@ -33,16 +34,25 @@ std::wstring ExeDir() {
     return path;
 }
 
+class App;
+App* g_app = nullptr;
+void CALLBACK ForegroundProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
+
 class App {
 public:
     bool Init(HINSTANCE instance);
     int Run();
     void Shutdown();
+    void OnForeground(HWND foreground);
 
 private:
     void ToggleStrobe();
     void SyncRunning();
+    void UpdateFocusTarget();
+    bool IsOwnWindow(HWND hwnd) const;
+    HWND GameWindow() const;
     void UpdateTray();
+    const wchar_t* TrayStatus() const;
     void OnTrayMenu();
     void UpdateVisibility();
     void OpenMenu();
@@ -77,6 +87,11 @@ private:
     HWND trayOwner_ = nullptr;
     UINT taskbarCreated_ = 0;
     bool strobeWanted_ = false;
+    // Window handles only: the game is whatever was in front, never a process we open.
+    HWND focusTarget_ = nullptr;
+    HWND lastExternal_ = nullptr;
+    bool focusPaused_ = false;
+    HWINEVENTHOOK foregroundHook_ = nullptr;
     bool menuOpen_ = false;
     bool quit_ = false;
     bool importing_ = false;
@@ -118,8 +133,69 @@ bool App::Init(HINSTANCE instance) {
     worker_.SetDurations(StrobeDurations(settings_.strobe, monitor_.refreshHz));
 
     RegisterHotkeys();
+    // Out of context: Windows calls back on this thread through the message loop and
+    // loads nothing into any other process.
+    g_app = this;
+    foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                      ForegroundProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+    lastExternal_ = GameWindow();
     OpenMenu();
     return true;
+}
+
+void CALLBACK ForegroundProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD) {
+    if (g_app) g_app->OnForeground(hwnd);
+}
+
+bool App::IsOwnWindow(HWND hwnd) const {
+    return hwnd == window_.Handle() || hwnd == trayOwner_;
+}
+
+// The taskbar and tray flyouts take the focus when the tray icon is clicked, but they are not
+// the game.
+static bool IsShellWindow(HWND hwnd) {
+    wchar_t name[64] = {0};
+    GetClassNameW(hwnd, name, 63);
+    for (const wchar_t* shell : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
+                                 L"NotifyIconOverflowWindow", L"TopLevelWindowForOverflowXamlIsland"}) {
+        if (wcscmp(name, shell) == 0) return true;
+    }
+    return false;
+}
+
+HWND App::GameWindow() const {
+    HWND front = GetForegroundWindow();
+    if (front && !IsOwnWindow(front) && !IsShellWindow(front)) return front;
+    return (lastExternal_ && IsWindow(lastExternal_)) ? lastExternal_ : nullptr;
+}
+
+void App::UpdateFocusTarget() {
+    if (!strobeWanted_ || !settings_.pauseOnFocusLoss) {
+        focusTarget_ = nullptr;
+        focusPaused_ = false;
+        return;
+    }
+    // A target that was destroyed stays: the strobe stays paused until it's toggled off.
+    if (focusTarget_) return;
+    focusTarget_ = menuOpen_ ? previousForeground_ : GameWindow();
+    if (focusTarget_ && !IsWindow(focusTarget_)) focusTarget_ = nullptr;
+    focusPaused_ = false;
+}
+
+void App::OnForeground(HWND foreground) {
+    if (foreground && !IsOwnWindow(foreground) && !IsShellWindow(foreground)) {
+        lastExternal_ = foreground;
+    }
+    if (!focusTarget_) return;
+    FocusContext context;
+    context.target = focusTarget_;
+    context.overlay = window_.Handle();
+    context.trayOwner = trayOwner_;
+    context.targetAlive = IsWindow(focusTarget_) != 0;
+    const bool pause = ShouldPauseForFocus(foreground, context, focusPaused_);
+    if (pause == focusPaused_) return;
+    focusPaused_ = pause;
+    SyncRunning();
 }
 
 void App::UpdateVisibility() {
@@ -142,15 +218,21 @@ void App::RegisterHotkeys() {
 }
 
 void App::SyncRunning() {
+    const bool run = strobeWanted_ && !focusPaused_;
     const bool wasRunning = worker_.Running();
-    worker_.SetRunning(strobeWanted_);
-    if (wasRunning && !strobeWanted_) DwmFlush();
+    worker_.SetRunning(run);
+    if (wasRunning && !run) DwmFlush();
     UpdateVisibility();
     UpdateTray();
 }
 
 void App::UpdateTray() {
-    SetTrayStatus(window_.Handle(), strobeWanted_ ? L"strobe on" : L"strobe off");
+    SetTrayStatus(window_.Handle(), TrayStatus());
+}
+
+const wchar_t* App::TrayStatus() const {
+    if (!strobeWanted_) return L"strobe off";
+    return focusPaused_ ? L"paused, game not in front" : L"strobe on";
 }
 
 void App::OnTrayMenu() {
@@ -169,12 +251,13 @@ void App::ToggleStrobe() {
                           L"FACEIT is running, so the overlay may not show.");
     }
     strobeWanted_ = next;
+    UpdateFocusTarget();
     SyncRunning();
 }
 
 void App::OpenMenu() {
     if (menuOpen_) return;
-    previousForeground_ = GetForegroundWindow();
+    previousForeground_ = GameWindow();
     menuOpen_ = true;
     RefreshAssets();
     DrawMenuFrame();
@@ -217,7 +300,12 @@ void App::DrawMenuFrame() {
     ctx.thumbnail = [this](const std::wstring& file) -> void* { return assets_.Thumbnail(file); };
 
     const StrobeSettings before = settings_.strobe;
+    const bool pauseBefore = settings_.pauseOnFocusLoss;
     MenuActions actions = menu_.Frame(ctx);
+    if (settings_.pauseOnFocusLoss != pauseBefore) {
+        UpdateFocusTarget();
+        SyncRunning();
+    }
     if (actions.importImage) {
         ImportInto(L"images", settings_.strobe.imageFile);
         actions.strobeSettingsChanged = true;
@@ -299,6 +387,7 @@ bool App::RecoverDevice() {
 void App::Quit() {
     // Stop now rather than on the way out: a modal dialog may be holding the loop.
     strobeWanted_ = false;
+    focusPaused_ = false;
     worker_.SetRunning(false);
     window_.SetVisible(false);
     quit_ = true;
@@ -320,7 +409,7 @@ void App::HandleHotkey(WPARAM id) {
 bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
     if (msg == taskbarCreated_ && msg != 0) {
         // Explorer restarted and dropped every tray icon.
-        AddTrayIcon(window_.Handle(), strobeWanted_ ? L"strobe on" : L"strobe off");
+        AddTrayIcon(window_.Handle(), TrayStatus());
         return true;
     }
     switch (msg) {
@@ -428,6 +517,9 @@ void App::Save() {
 
 void App::Shutdown() {
     worker_.Stop();
+    if (foregroundHook_) UnhookWinEvent(foregroundHook_);
+    foregroundHook_ = nullptr;
+    g_app = nullptr;
     Save();
     UnregisterHotKey(window_.Handle(), kToggle);
     UnregisterHotKey(window_.Handle(), kPanic);

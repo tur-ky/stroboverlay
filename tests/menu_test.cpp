@@ -111,6 +111,15 @@ TEST(delete_needs_second_request_for_same_name) {
     CHECK(c.Request(L"b"));
 }
 
+TEST(display_offers_pause_on_focus_loss) {
+    Frame frame;
+    AppSettings settings;
+    MenuContext ctx = MakeContext(settings);
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Display, &labels);
+    CHECK(Contains(labels, "Pause when I switch windows"));
+}
+
 TEST(menu_offers_a_way_to_quit) {
     Frame frame;
     AppSettings settings;

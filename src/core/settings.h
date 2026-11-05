@@ -29,6 +29,7 @@ struct Hotkey {
 struct AppSettings {
     StrobeSettings strobe;
     std::wstring monitor;  // Device name such as \\.\DISPLAY1. Empty means primary.
+    bool pauseOnFocusLoss = true;  // Pause the strobe while another window has the focus.
     Hotkey toggle{MOD_CONTROL | MOD_SHIFT, '3'};
     Hotkey panic{MOD_CONTROL | MOD_SHIFT, '5'};
     Hotkey showGui{MOD_CONTROL | MOD_SHIFT, '1'};

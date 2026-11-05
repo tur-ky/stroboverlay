@@ -62,6 +62,7 @@ TEST(settings_round_trip_all_fields) {
     a.strobe.maskFile = L"masks\\m.png";
     a.strobe.maskInvert = true;
     a.monitor = L"\\\\.\\DISPLAY3";
+    a.pauseOnFocusLoss = false;
     a.toggle = {MOD_ALT, VK_F9};
     SaveAppSettings(p, a);
 
@@ -80,6 +81,14 @@ TEST(settings_round_trip_all_fields) {
     CHECK(b.strobe.maskFile == L"masks\\m.png");
     CHECK(b.strobe.maskInvert);
     CHECK(b.monitor == L"\\\\.\\DISPLAY3");
+    CHECK(!b.pauseOnFocusLoss);
+}
+
+TEST(pause_on_focus_loss_defaults_on) {
+    CHECK(LoadAppSettings(MakeTempDir() + L"nope.ini").pauseOnFocusLoss);
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[display]\r\nmonitor=\r\n");
+    CHECK(LoadAppSettings(p).pauseOnFocusLoss);
 }
 
 TEST(save_keeps_comments) {
