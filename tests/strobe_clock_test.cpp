@@ -115,3 +115,19 @@ TEST(deadline_restarts_from_now_after_a_stall_instead_of_bursting) {
     // Tiny phases behind by more than their own length also restart.
     CHECK_NEAR(NextDeadline(1000.0, 0.1, 1002.0), 1002.1, 1e-9);
 }
+
+TEST(flash_rate_from_durations) {
+    FlashRate r = ComputeFlashRate({250.0, 250.0});
+    CHECK(r.kind == FlashRate::Kind::Pulsing);
+    CHECK_NEAR(r.hz, 2.0, 1e-9);
+    CHECK_NEAR(r.dutyPct, 50.0, 1e-9);
+    r = ComputeFlashRate({25.0, 75.0});
+    CHECK_NEAR(r.hz, 10.0, 1e-9);
+    CHECK_NEAR(r.dutyPct, 25.0, 1e-9);
+}
+
+TEST(flash_rate_edge_cases) {
+    CHECK(ComputeFlashRate({100.0, 0.0}).kind == FlashRate::Kind::Solid);
+    CHECK(ComputeFlashRate({0.0, 100.0}).kind == FlashRate::Kind::NoStrobe);
+    CHECK(ComputeFlashRate({0.0, 0.0}).kind == FlashRate::Kind::NoStrobe);
+}

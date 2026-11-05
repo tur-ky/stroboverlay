@@ -37,3 +37,18 @@ double NextDeadline(double previousDeadlineMs, double durationMs, double nowMs) 
     if (nowMs - deadline > durationMs) return nowMs + durationMs;
     return deadline;
 }
+
+FlashRate ComputeFlashRate(const Durations& d) {
+    FlashRate r;
+    if (!(d.strobeMs > 0.0)) return r;
+    if (!(d.visibleMs > 0.0)) {
+        r.kind = FlashRate::Kind::Solid;
+        r.dutyPct = 100.0;
+        return r;
+    }
+    const double cycle = d.strobeMs + d.visibleMs;
+    r.kind = FlashRate::Kind::Pulsing;
+    r.hz = 1000.0 / cycle;
+    r.dutyPct = d.strobeMs / cycle * 100.0;
+    return r;
+}

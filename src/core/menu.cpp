@@ -144,6 +144,21 @@ void DrawTiming(MenuContext& ctx, MenuActions& actions) {
         ClampTiming(t);
         actions.strobeSettingsChanged = true;
     }
+
+    const FlashRate rate = ComputeFlashRate(StrobeDurations(s, ctx.detectedHz));
+    char text[64];
+    if (rate.kind == FlashRate::Kind::NoStrobe) {
+        snprintf(text, sizeof(text), "No strobe, game visible");
+    } else if (rate.kind == FlashRate::Kind::Solid) {
+        snprintf(text, sizeof(text), "Solid, game hidden");
+    } else {
+        const char* fmt = rate.hz >= 100.0 ? "%.0f" : (rate.hz >= 1.0 ? "%.1f" : "%.2f");
+        char hz[16];
+        snprintf(hz, sizeof(hz), fmt, rate.hz);
+        snprintf(text, sizeof(text), "%s%s Hz, %.0f%% duty", t.jitterPct > 0.0 ? "About " : "", hz,
+                 rate.dutyPct);
+    }
+    Hint(text);
 }
 
 void DrawThumbnails(MenuContext& ctx, const std::vector<std::wstring>& files, std::wstring& selected,

@@ -29,3 +29,12 @@ double ApplyJitter(double ms, double jitterPct, double unit01, double frameMs);
 // already more than one phase behind means a stall: restart from now instead of catching up
 // with a burst of quick flips.
 double NextDeadline(double previousDeadlineMs, double durationMs, double nowMs);
+
+struct FlashRate {
+    enum class Kind { Pulsing, Solid, NoStrobe };
+    Kind kind = Kind::NoStrobe;
+    double hz = 0;
+    double dutyPct = 0;  // Strobe share of the cycle.
+};
+
+FlashRate ComputeFlashRate(const Durations& d);
