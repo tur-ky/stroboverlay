@@ -1,5 +1,7 @@
 #include "core/settings.h"
 
+#include "core/hotkeys.h"
+
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
@@ -51,6 +53,8 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     t.onMs = ReadDouble(file, L"overlay", L"on_ms", -1e-9, 100000.0, t.onMs);
     t.offMs = ReadDouble(file, L"overlay", L"off_ms", -1e-9, 100000.0, t.offMs);
 
+    t.jitterPct = ReadDouble(file, L"overlay", L"jitter_pct", 0.0, 90.0, t.jitterPct);
+
     std::wstring refresh = ReadString(file, L"overlay", L"refresh_hz");
     if (_wcsicmp(refresh.c_str(), L"auto") == 0) {
         s.refreshAuto = true;
@@ -71,11 +75,81 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     std::wstring mask = ReadString(file, L"mask", L"file");
     if (!mask.empty()) s.maskFile = mask;
     s.maskInvert = ReadFlag(file, L"mask", L"invert", s.maskInvert);
+    std::wstring source = ReadString(file, L"mask", L"source");
+    if (!source.empty()) {
+        s.maskSource = (_wcsicmp(source.c_str(), L"shape") == 0) ? MaskSource::Shape
+                                                                  : MaskSource::Image;
+    }
+    s.maskRadiusPct = ReadInt(file, L"mask", L"radius_pct", 0, 101, s.maskRadiusPct);
+    s.maskFeatherPct = ReadInt(file, L"mask", L"feather_pct", 0, 101, s.maskFeatherPct);
+    s.maskStrengthPct = ReadInt(file, L"mask", L"strength_pct", 0, 101, s.maskStrengthPct);
+    s.maskNoShape = ReadFlag(file, L"mask", L"no_shape", s.maskNoShape);
+
+    SessionPlan& p = s.session;
+    p.ramp = ReadFlag(file, L"session", L"ramp", p.ramp);
+    p.minutes = ReadInt(file, L"session", L"minutes", 1, 601, p.minutes);
+    p.steps = ReadInt(file, L"session", L"steps", 1, 101, p.steps);
+    p.strobeFrom = ReadDouble(file, L"session", L"strobe_from", -1e-9, 100000.0, p.strobeFrom);
+    p.strobeTo = ReadDouble(file, L"session", L"strobe_to", -1e-9, 100000.0, p.strobeTo);
+    p.visibleFrom = ReadDouble(file, L"session", L"visible_from", -1e-9, 100000.0, p.visibleFrom);
+    p.visibleTo = ReadDouble(file, L"session", L"visible_to", -1e-9, 100000.0, p.visibleTo);
+    p.workSeconds = ReadInt(file, L"session", L"work_seconds", 1, 3601, p.workSeconds);
+    p.restSeconds = ReadInt(file, L"session", L"rest_seconds", 0, 3601, p.restSeconds);
+    ClampSession(p);
     return s;
+}
+
+// True when the text has a character the ANSI code page can't hold.
+static bool NeedsUnicode(const std::wstring& text) {
+    if (text.empty()) return false;
+    BOOL lossy = FALSE;
+    WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text.c_str(), static_cast<int>(text.size()),
+                        nullptr, 0, nullptr, &lossy);
+    return lossy != FALSE;
+}
+
+// The profile API writes a file in the ANSI code page unless the file is already UTF-16, so an
+// image name with other characters would come back as "?". Rewrites the file as UTF-16LE with a
+// BOM, keeping every line, so such values survive. Only done when a value needs it, so a plain
+// config.ini stays the text file people edit by hand.
+static void EnsureUnicodeFile(const std::wstring& file) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::string bytes;
+    if (h != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER size{};
+        if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (1 << 24)) {
+            bytes.resize(static_cast<size_t>(size.QuadPart));
+            DWORD read = 0;
+            if (!ReadFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) read = 0;
+            bytes.resize(read);
+        }
+        CloseHandle(h);
+    }
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xFE) {
+        return;  // Already UTF-16LE.
+    }
+    std::wstring text;
+    if (!bytes.empty()) {
+        const int n = MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+        text.resize(static_cast<size_t>(n));
+        MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), n);
+    }
+    h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    const wchar_t bom = 0xFEFF;
+    DWORD written = 0;
+    WriteFile(h, &bom, sizeof(bom), &written, nullptr);
+    if (!text.empty()) {
+        WriteFile(h, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
+    }
+    CloseHandle(h);
 }
 
 static void WriteValue(const std::wstring& file, const wchar_t* section, const wchar_t* key,
                        const std::wstring& value) {
+    if (NeedsUnicode(value)) EnsureUnicodeFile(file);
     WritePrivateProfileStringW(section, key, value.c_str(), file.c_str());
 }
 
@@ -92,6 +166,7 @@ static void WriteStrobe(const std::wstring& file, const StrobeSettings& s) {
     WriteValue(file, L"overlay", L"off_frames", std::to_wstring(t.offFrames));
     WriteValue(file, L"overlay", L"on_ms", FormatDouble(t.onMs));
     WriteValue(file, L"overlay", L"off_ms", FormatDouble(t.offMs));
+    WriteValue(file, L"overlay", L"jitter_pct", FormatDouble(t.jitterPct));
     WriteValue(file, L"overlay", L"refresh_hz", s.refreshAuto ? L"auto" : FormatDouble(t.refreshHz));
 
     wchar_t color[16];
@@ -103,11 +178,36 @@ static void WriteStrobe(const std::wstring& file, const StrobeSettings& s) {
     WriteValue(file, L"mask", L"enabled", s.maskEnabled ? L"1" : L"0");
     WriteValue(file, L"mask", L"file", s.maskFile);
     WriteValue(file, L"mask", L"invert", s.maskInvert ? L"1" : L"0");
+    WriteValue(file, L"mask", L"source", s.maskSource == MaskSource::Shape ? L"shape" : L"image");
+    WriteValue(file, L"mask", L"radius_pct", std::to_wstring(s.maskRadiusPct));
+    WriteValue(file, L"mask", L"feather_pct", std::to_wstring(s.maskFeatherPct));
+    WriteValue(file, L"mask", L"strength_pct", std::to_wstring(s.maskStrengthPct));
+    WriteValue(file, L"mask", L"no_shape", s.maskNoShape ? L"1" : L"0");
+
+    const SessionPlan& p = s.session;
+    WriteValue(file, L"session", L"ramp", p.ramp ? L"1" : L"0");
+    WriteValue(file, L"session", L"minutes", std::to_wstring(p.minutes));
+    WriteValue(file, L"session", L"steps", std::to_wstring(p.steps));
+    WriteValue(file, L"session", L"strobe_from", FormatDouble(p.strobeFrom));
+    WriteValue(file, L"session", L"strobe_to", FormatDouble(p.strobeTo));
+    WriteValue(file, L"session", L"visible_from", FormatDouble(p.visibleFrom));
+    WriteValue(file, L"session", L"visible_to", FormatDouble(p.visibleTo));
+    WriteValue(file, L"session", L"work_seconds", std::to_wstring(p.workSeconds));
+    WriteValue(file, L"session", L"rest_seconds", std::to_wstring(p.restSeconds));
 }
 
 static void ReadHotkey(const std::wstring& file, const wchar_t* key, Hotkey& hotkey) {
     Hotkey parsed;
     if (ParseHotkey(ReadString(file, L"hotkeys", key), parsed)) hotkey = parsed;
+}
+
+static void WriteHotkey(const std::wstring& file, const wchar_t* key, const Hotkey& hotkey) {
+    Hotkey existing;
+    if (ParseHotkey(ReadString(file, L"hotkeys", key), existing) && existing.mods == hotkey.mods &&
+        existing.vk == hotkey.vk) {
+        return;
+    }
+    WriteValue(file, L"hotkeys", key, FormatHotkey(hotkey));
 }
 
 AppSettings LoadAppSettings(const std::wstring& iniPath) {
@@ -116,15 +216,26 @@ AppSettings LoadAppSettings(const std::wstring& iniPath) {
     defaults.refreshAuto = true;
     s.strobe = ReadStrobe(iniPath, defaults);
     s.monitor = ReadString(iniPath, L"display", L"monitor");
-    ReadHotkey(iniPath, L"toggle", s.toggle);
-    ReadHotkey(iniPath, L"panic", s.panic);
-    ReadHotkey(iniPath, L"showgui", s.showGui);
+    s.pauseOnFocusLoss = ReadFlag(iniPath, L"display", L"pause_on_focus_loss", s.pauseOnFocusLoss);
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        ReadHotkey(iniPath, HotkeyActionKey(action), HotkeyOf(s, action));
+    }
+    s.currentProfile = ReadString(iniPath, L"profiles", L"current");
+    s.levelsSeeded = ReadFlag(iniPath, L"profiles", L"levels_seeded", false);
     return s;
 }
 
 void SaveAppSettings(const std::wstring& iniPath, const AppSettings& settings) {
     WriteStrobe(iniPath, settings.strobe);
     WriteValue(iniPath, L"display", L"monitor", settings.monitor);
+    WriteValue(iniPath, L"profiles", L"levels_seeded", settings.levelsSeeded ? L"1" : L"0");
+    WriteValue(iniPath, L"display", L"pause_on_focus_loss", settings.pauseOnFocusLoss ? L"1" : L"0");
+    WriteValue(iniPath, L"profiles", L"current", settings.currentProfile);
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        WriteHotkey(iniPath, HotkeyActionKey(action), HotkeyOf(settings, action));
+    }
 }
 
 StrobeSettings LoadProfile(const std::wstring& path, const StrobeSettings& base) {
@@ -148,6 +259,16 @@ std::vector<std::wstring> ListProfiles(const std::wstring& dir) {
     FindClose(find);
     std::sort(names.begin(), names.end());
     return names;
+}
+
+std::wstring StepProfile(const std::vector<std::wstring>& profiles, const std::wstring& current,
+                         int direction) {
+    if (profiles.empty()) return L"";
+    const auto it = std::find(profiles.begin(), profiles.end(), current);
+    if (it == profiles.end()) return direction > 0 ? profiles.front() : profiles.back();
+    const ptrdiff_t index = (it - profiles.begin()) + (direction > 0 ? 1 : -1);
+    if (index < 0 || index >= static_cast<ptrdiff_t>(profiles.size())) return L"";
+    return profiles[static_cast<size_t>(index)];
 }
 
 bool IsValidProfileName(const std::wstring& name) {
@@ -211,7 +332,9 @@ std::wstring ProbeMissingAssets(const std::wstring& exeDir, StrobeSettings& sett
         if (!settings.imageFile.empty()) warning = L"Missing image: " + settings.imageFile;
         settings.fill = FillKind::Color;
     }
-    if (settings.maskEnabled && !FileExists(exeDir + settings.maskFile)) {
+    // A shape mask is generated, so it has no file to miss.
+    if (settings.maskEnabled && settings.maskSource == MaskSource::Image &&
+        !FileExists(exeDir + settings.maskFile)) {
         if (!settings.maskFile.empty()) {
             if (!warning.empty()) warning += L". ";
             warning += L"Missing mask: " + settings.maskFile;
@@ -230,5 +353,9 @@ Durations StrobeDurations(const StrobeSettings& settings, double monitorHz) {
 bool NeedsRecompose(const StrobeSettings& before, const StrobeSettings& after) {
     return before.fill != after.fill || before.colorRgb != after.colorRgb ||
            before.imageFile != after.imageFile || before.maskEnabled != after.maskEnabled ||
-           before.maskFile != after.maskFile || before.maskInvert != after.maskInvert;
+           before.maskFile != after.maskFile || before.maskInvert != after.maskInvert ||
+           before.maskSource != after.maskSource || before.maskRadiusPct != after.maskRadiusPct ||
+           before.maskFeatherPct != after.maskFeatherPct ||
+           before.maskStrengthPct != after.maskStrengthPct ||
+           before.maskNoShape != after.maskNoShape;
 }

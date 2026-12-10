@@ -22,6 +22,12 @@ TEST(old_config_keeps_manual_refresh) {
     CHECK(s.toggle.vk == '3');
 }
 
+TEST(old_config_has_no_jitter) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\non_frames=100\r\n");
+    CHECK(LoadAppSettings(p).strobe.timing.jitterPct == 0.0);
+}
+
 TEST(missing_config_gives_auto_refresh_defaults) {
     AppSettings s = LoadAppSettings(MakeTempDir() + L"nope.ini");
     CHECK(s.strobe.refreshAuto);
@@ -54,6 +60,7 @@ TEST(settings_round_trip_all_fields) {
     a.strobe.timing.onFrames = 7;
     a.strobe.timing.offFrames = 9;
     a.strobe.timing.refreshHz = 399.5;
+    a.strobe.timing.jitterPct = 15;
     a.strobe.refreshAuto = false;
     a.strobe.fill = FillKind::Image;
     a.strobe.colorRgb = 0x12AB34;
@@ -62,6 +69,7 @@ TEST(settings_round_trip_all_fields) {
     a.strobe.maskFile = L"masks\\m.png";
     a.strobe.maskInvert = true;
     a.monitor = L"\\\\.\\DISPLAY3";
+    a.pauseOnFocusLoss = false;
     a.toggle = {MOD_ALT, VK_F9};
     SaveAppSettings(p, a);
 
@@ -72,6 +80,7 @@ TEST(settings_round_trip_all_fields) {
     CHECK(b.strobe.timing.onFrames == 7);
     CHECK(b.strobe.timing.offFrames == 9);
     CHECK(b.strobe.timing.refreshHz == 399.5);
+    CHECK(b.strobe.timing.jitterPct == 15.0);
     CHECK(!b.strobe.refreshAuto);
     CHECK(b.strobe.fill == FillKind::Image);
     CHECK(b.strobe.colorRgb == 0x12AB34);
@@ -80,6 +89,14 @@ TEST(settings_round_trip_all_fields) {
     CHECK(b.strobe.maskFile == L"masks\\m.png");
     CHECK(b.strobe.maskInvert);
     CHECK(b.monitor == L"\\\\.\\DISPLAY3");
+    CHECK(!b.pauseOnFocusLoss);
+}
+
+TEST(pause_on_focus_loss_defaults_on) {
+    CHECK(LoadAppSettings(MakeTempDir() + L"nope.ini").pauseOnFocusLoss);
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[display]\r\nmonitor=\r\n");
+    CHECK(LoadAppSettings(p).pauseOnFocusLoss);
 }
 
 TEST(save_keeps_comments) {
@@ -103,6 +120,44 @@ TEST(save_keeps_existing_hotkey_text) {
     wchar_t buf[64] = {0};
     GetPrivateProfileStringW(L"hotkeys", L"toggle", L"", buf, 64, p.c_str());
     CHECK(std::wstring(buf) == L"CTRL+ALT+F2");
+}
+
+TEST(non_ansi_names_survive_a_save) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\n; keep me\r\non_frames=5\r\n");
+    AppSettings s = LoadAppSettings(p);
+    s.strobe.imageFile = L"images\\中文Ж.png";
+    s.currentProfile = L"水 level";
+    SaveAppSettings(p, s);
+    AppSettings back = LoadAppSettings(p);
+    CHECK(back.strobe.imageFile == s.strobe.imageFile);
+    CHECK(back.currentProfile == s.currentProfile);
+    CHECK(back.strobe.timing.onFrames == 5);
+    // The comment line is still there after the file turned UTF-16.
+    FILE* f = nullptr;
+    _wfopen_s(&f, p.c_str(), L"rb");
+    std::wstring all;
+    if (f) {
+        wchar_t buf[2048] = {0};
+        const size_t n = fread(buf, sizeof(wchar_t), 2047, f);
+        fclose(f);
+        all.assign(buf, n);
+    }
+    CHECK(all.find(L"; keep me") != std::wstring::npos);
+}
+
+TEST(ascii_config_stays_a_plain_text_file) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\non_frames=5\r\n");
+    SaveAppSettings(p, LoadAppSettings(p));
+    FILE* f = nullptr;
+    _wfopen_s(&f, p.c_str(), L"rb");
+    unsigned char head[2] = {0};
+    if (f) {
+        fread(head, 1, 2, f);
+        fclose(f);
+    }
+    CHECK(!(head[0] == 0xFF && head[1] == 0xFE));
 }
 
 TEST(bad_color_falls_back_to_black) {
@@ -247,4 +302,77 @@ TEST(no_file_chosen_falls_back_without_a_warning) {
     CHECK(ProbeMissingAssets(dir, s).empty());
     CHECK(s.fill == FillKind::Color);
     CHECK(!s.maskEnabled);
+}
+
+TEST(shape_mask_settings_round_trip) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    AppSettings a;
+    a.strobe.maskSource = MaskSource::Shape;
+    a.strobe.maskRadiusPct = 17;
+    a.strobe.maskFeatherPct = 9;
+    a.strobe.maskStrengthPct = 63;
+    a.strobe.maskNoShape = true;
+    SaveAppSettings(p, a);
+    AppSettings b = LoadAppSettings(p);
+    CHECK(b.strobe.maskSource == MaskSource::Shape);
+    CHECK(b.strobe.maskRadiusPct == 17);
+    CHECK(b.strobe.maskFeatherPct == 9);
+    CHECK(b.strobe.maskStrengthPct == 63);
+    CHECK(b.strobe.maskNoShape);
+
+    std::wstring prof = MakeTempDir() + L"prof.ini";
+    SaveProfile(prof, a.strobe);
+    StrobeSettings c = LoadProfile(prof, StrobeSettings());
+    CHECK(c.maskSource == MaskSource::Shape);
+    CHECK(c.maskRadiusPct == 17);
+    CHECK(c.maskNoShape);
+}
+
+TEST(old_mask_section_loads_as_image_source) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[mask]\r\nenabled=1\r\nfile=masks\\m.png\r\ninvert=1\r\n");
+    AppSettings s = LoadAppSettings(p);
+    CHECK(s.strobe.maskEnabled);
+    CHECK(s.strobe.maskInvert);
+    CHECK(s.strobe.maskFile == L"masks\\m.png");
+    CHECK(s.strobe.maskSource == MaskSource::Image);
+    CHECK(s.strobe.maskRadiusPct == 6);
+    CHECK(s.strobe.maskStrengthPct == 100);
+    CHECK(!s.strobe.maskNoShape);
+}
+
+TEST(shape_mask_values_out_of_range_fall_back) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[mask]\r\nradius_pct=500\r\nstrength_pct=-3\r\n");
+    AppSettings s = LoadAppSettings(p);
+    CHECK(s.strobe.maskRadiusPct == 6);
+    CHECK(s.strobe.maskStrengthPct == 100);
+}
+
+TEST(shape_mask_is_not_turned_off_for_a_missing_file) {
+    std::wstring dir = MakeTempDir();
+    StrobeSettings s;
+    s.maskEnabled = true;
+    s.maskSource = MaskSource::Shape;
+    s.maskFile = L"masks\\gone.png";
+    CHECK(ProbeMissingAssets(dir, s).empty());
+    CHECK(s.maskEnabled);
+}
+
+TEST(recompose_on_every_shape_field) {
+    StrobeSettings a, b = a;
+    b.maskSource = MaskSource::Shape;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskRadiusPct = a.maskRadiusPct + 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskFeatherPct = a.maskFeatherPct + 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskStrengthPct = a.maskStrengthPct - 1;
+    CHECK(NeedsRecompose(a, b));
+    b = a;
+    b.maskNoShape = true;
+    CHECK(NeedsRecompose(a, b));
 }

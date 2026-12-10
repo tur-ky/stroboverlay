@@ -147,6 +147,35 @@ TEST(load_stretches_to_requested_size) {
     CHECK(Near(Px(out, 7, 1)[3], 255, 1));
 }
 
+TEST(scaling_does_not_darken_edges_next_to_transparency) {
+    // Transparent black beside opaque white: the blended edge must stay white, only less opaque.
+    // WIC scales with alpha weighting already; this guards against a change of scaler or format.
+    std::wstring p = MakeTempDir() + L"edge.png";
+    Bitmap src = Solid(4, 1, 0, 0, 0, 0);
+    SetPx(src, 2, 0, 255, 255, 255, 255);
+    SetPx(src, 3, 0, 255, 255, 255, 255);
+    CHECK(SaveBitmapPng(p, src));
+    Bitmap out;
+    CHECK(LoadImageStretched(p, 16, 1, out));
+    int partial = 0;
+    for (int x = 0; x < 16; ++x) {
+        const uint8_t* px = Px(out, x, 0);
+        if (px[3] < 16) continue;
+        if (px[3] < 250) ++partial;
+        CHECK(px[0] >= 240 && px[1] >= 240 && px[2] >= 240);
+    }
+    CHECK(partial > 0);
+
+    // Shrinking mixes whole pixels; a mixed pixel must still be white.
+    Bitmap wide = Solid(9, 1, 0, 0, 0, 0);
+    for (int x = 5; x < 9; ++x) SetPx(wide, x, 0, 255, 255, 255, 255);
+    CHECK(SaveBitmapPng(p, wide));
+    CHECK(LoadImageStretched(p, 3, 1, out));
+    const uint8_t* mid = Px(out, 1, 0);
+    CHECK(mid[3] > 0 && mid[3] < 255);
+    CHECK(mid[2] >= 240);
+}
+
 TEST(load_keeps_png_alpha) {
     std::wstring p = MakeTempDir() + L"a.png";
     Bitmap src = Solid(2, 2, 255, 255, 255, 0);
@@ -179,4 +208,107 @@ TEST(import_suffixes_on_clash) {
 TEST(import_of_missing_file_fails) {
     std::wstring name;
     CHECK(!ImportAsset(MakeTempDir() + L"nope.png", MakeTempDir(), name));
+}
+
+static int Grey(const Bitmap& b, int x, int y) { return Px(b, x, y)[0]; }
+
+TEST(shape_mask_clear_centre_and_drawn_outside) {
+    MaskShape shape;
+    shape.radiusPct = 10;
+    shape.featherPct = 5;
+    Bitmap m = GenerateMask(shape, 200, 100);
+    CHECK(m.w == 200 && m.h == 100);
+    CHECK(Grey(m, 100, 50) == 0);
+    CHECK(Grey(m, 0, 0) == 255);
+    CHECK(Grey(m, 199, 99) == 255);
+    CHECK(Px(m, 0, 0)[3] == 255);
+    CHECK(Px(m, 100, 50)[3] == 255);
+}
+
+TEST(shape_mask_soft_edge_is_monotonic) {
+    MaskShape shape;
+    shape.radiusPct = 10;
+    shape.featherPct = 20;
+    Bitmap m = GenerateMask(shape, 400, 400);
+    int prev = -1;
+    bool sawPartial = false;
+    for (int x = 200; x < 400; ++x) {
+        int v = Grey(m, x, 200);
+        CHECK(v >= prev);
+        if (v > 0 && v < 255) sawPartial = true;
+        prev = v;
+    }
+    CHECK(sawPartial);
+    CHECK(prev == 255);
+}
+
+TEST(shape_mask_is_round_on_a_non_square_bitmap) {
+    MaskShape shape;
+    shape.radiusPct = 20;
+    shape.featherPct = 0;
+    Bitmap m = GenerateMask(shape, 1280, 1024);
+    // Radius is 20% of the height, 204.8 px, in every direction.
+    CHECK(Grey(m, 640 + 200, 512) == 0);
+    CHECK(Grey(m, 640 - 200, 512) == 0);
+    CHECK(Grey(m, 640, 512 + 200) == 0);
+    CHECK(Grey(m, 640, 512 - 200) == 0);
+    CHECK(Grey(m, 640 + 210, 512) == 255);
+    CHECK(Grey(m, 640, 512 + 210) == 255);
+    CHECK(Grey(m, 640 - 210, 512) == 255);
+    CHECK(Grey(m, 640, 512 - 210) == 255);
+}
+
+TEST(shape_mask_strength_scales_the_strobe) {
+    MaskShape shape;
+    shape.radiusPct = 10;
+    shape.featherPct = 0;
+    shape.strengthPct = 50;
+    Bitmap m = GenerateMask(shape, 100, 100);
+    CHECK(Grey(m, 50, 50) == 0);
+    CHECK(Near(Grey(m, 0, 0), 128, 1));
+    shape.strengthPct = 0;
+    m = GenerateMask(shape, 100, 100);
+    CHECK(Grey(m, 0, 0) == 0);
+}
+
+TEST(even_dim_is_uniform) {
+    MaskShape shape;
+    shape.noShape = true;
+    shape.strengthPct = 40;
+    Bitmap m = GenerateMask(shape, 64, 48);
+    for (int y = 0; y < 48; y += 7) {
+        for (int x = 0; x < 64; x += 5) CHECK(Near(Grey(m, x, y), 102, 1));
+    }
+    // Through the compose step it dims a white strobe by the same amount.
+    Bitmap out = ComposeStrobe(0xFFFFFF, nullptr, &m, false, 64, 48);
+    CHECK(Near(Px(out, 10, 10)[3], 102, 1));
+}
+
+TEST(shape_mask_invert_strobes_the_middle) {
+    MaskShape shape;
+    shape.radiusPct = 10;
+    shape.featherPct = 0;
+    shape.invert = true;
+    Bitmap m = GenerateMask(shape, 100, 100);
+    Bitmap out = ComposeStrobe(0xFFFFFF, nullptr, &m, false, 100, 100);
+    CHECK(Px(out, 50, 50)[3] == 255);
+    CHECK(Px(out, 0, 0)[3] == 0);
+
+    // Strength still scales the strobe, not the clear area.
+    shape.strengthPct = 50;
+    m = GenerateMask(shape, 100, 100);
+    out = ComposeStrobe(0xFFFFFF, nullptr, &m, false, 100, 100);
+    CHECK(Near(Px(out, 50, 50)[3], 128, 1));
+    CHECK(Px(out, 0, 0)[3] == 0);
+}
+
+TEST(shape_mask_through_compose_leaves_the_centre_visible) {
+    MaskShape shape;
+    shape.radiusPct = 10;
+    shape.featherPct = 0;
+    Bitmap m = GenerateMask(shape, 100, 100);
+    Bitmap out = ComposeStrobe(0x00FF00, nullptr, &m, false, 100, 100);
+    CHECK(Px(out, 50, 50)[3] == 0);
+    CHECK(Px(out, 0, 0)[3] == 255);
+    CHECK(Px(out, 0, 0)[1] == 255);
 }

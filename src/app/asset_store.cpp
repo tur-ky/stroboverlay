@@ -40,7 +40,9 @@ std::vector<std::wstring> AssetStore::List(const wchar_t* subdir) const {
     return names;
 }
 
-bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative) {
+bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative,
+                        std::wstring& error) {
+    error.clear();
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&dialog)))) {
@@ -59,7 +61,10 @@ bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRela
 
     const std::wstring relDir = std::wstring(subdir) + L"\\";
     std::wstring name;
-    if (!ImportAsset(source, exeDir_ + relDir, name)) return false;
+    if (!ImportAsset(source, exeDir_ + relDir, name)) {
+        error = L"Couldn't copy the file into " + std::wstring(subdir) + L".";
+        return false;
+    }
     outRelative = relDir + name;
     return true;
 }
@@ -85,12 +90,26 @@ Bitmap AssetStore::BuildStrobe(const StrobeSettings& settings, int w, int h, std
         note(L"Can't read image: " + s.imageFile);
         s.fill = FillKind::Color;
     }
-    if (s.maskEnabled && !Load(mask_, s.maskFile, w, h)) {
-        note(L"Can't read mask: " + s.maskFile);
-        s.maskEnabled = false;
+    // A shape mask is generated each time, apart from the file cache. Its invert is
+    // baked in so strength scales the strobe, not the clear area.
+    Bitmap shapeMask;
+    const Bitmap* mask = nullptr;
+    bool invert = s.maskInvert;
+    if (s.maskEnabled && s.maskSource == MaskSource::Shape) {
+        shapeMask = GenerateMask({s.maskRadiusPct, s.maskFeatherPct, s.maskStrengthPct,
+                                  s.maskNoShape, s.maskInvert},
+                                 w, h);
+        mask = &shapeMask;
+        invert = false;
+    } else if (s.maskEnabled) {
+        if (Load(mask_, s.maskFile, w, h)) {
+            mask = &mask_.bitmap;
+        } else {
+            note(L"Can't read mask: " + s.maskFile);
+        }
     }
-    return ComposeStrobe(s.colorRgb, s.fill == FillKind::Image ? &fill_.bitmap : nullptr,
-                         s.maskEnabled ? &mask_.bitmap : nullptr, s.maskInvert, w, h);
+    return ComposeStrobe(s.colorRgb, s.fill == FillKind::Image ? &fill_.bitmap : nullptr, mask,
+                         invert, w, h);
 }
 
 ID3D11ShaderResourceView* AssetStore::Thumbnail(const std::wstring& relative) {

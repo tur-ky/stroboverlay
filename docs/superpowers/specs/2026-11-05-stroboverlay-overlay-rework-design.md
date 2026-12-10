@@ -40,7 +40,9 @@ Checked on Patri's PC on 2026-11-05.
 
 ## Out of scope
 
-Image sequences, per-monitor profiles, strobe opacity control, Vulkan or DX12 hooks, code signing, any game beyond the two on the allowlist, and multiple simultaneous monitors.
+Image sequences, per-monitor profiles, Vulkan or DX12 hooks, code signing, any game beyond the two on the allowlist, and multiple simultaneous monitors.
+
+Strobe opacity was out of scope here; the generated masks added after phase 1 cover it (`Even dim` with `Strength`).
 
 ## Architecture
 

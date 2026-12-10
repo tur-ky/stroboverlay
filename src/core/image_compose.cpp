@@ -5,6 +5,9 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <cmath>
+
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -116,6 +119,48 @@ Bitmap ComposeStrobe(uint32_t colorRgb, const Bitmap* fillImage, const Bitmap* m
         p[1] = Mul255(g, a);
         p[2] = Mul255(r, a);
         p[3] = static_cast<uint8_t>(a);
+    }
+    return out;
+}
+
+Bitmap GenerateMask(const MaskShape& shape, int w, int h) {
+    Bitmap out;
+    if (w <= 0 || h <= 0) return out;
+    out.w = w;
+    out.h = h;
+    out.bgra.resize(static_cast<size_t>(w) * h * 4);
+
+    const double strength = std::clamp(shape.strengthPct, 0, 100) / 100.0;
+    const double radius = std::clamp(shape.radiusPct, 0, 100) / 100.0 * h;
+    const double feather = std::clamp(shape.featherPct, 0, 100) / 100.0 * h;
+    const double inner2 = radius * radius;
+    const double outerEdge = radius + feather;
+    const double outer2 = outerEdge * outerEdge;
+    const double cx = w / 2.0, cy = h / 2.0;
+
+    for (int y = 0; y < h; ++y) {
+        const double dy = y + 0.5 - cy;
+        const double dy2 = dy * dy;
+        uint8_t* row = &out.bgra[static_cast<size_t>(y) * w * 4];
+        for (int x = 0; x < w; ++x) {
+            const double dx = x + 0.5 - cx;
+            const double d2 = dx * dx + dy2;
+            double outside = 1.0;  // 0 inside the clear circle, 1 beyond the soft edge.
+            if (shape.noShape) {
+                outside = 1.0;
+            } else if (d2 <= inner2) {
+                outside = 0.0;
+            } else if (d2 < outer2) {
+                // The square root only runs inside the soft edge band.
+                const double t = (std::sqrt(d2) - radius) / feather;
+                outside = t * t * (3.0 - 2.0 * t);
+            }
+            if (shape.invert && !shape.noShape) outside = 1.0 - outside;
+            const uint8_t v = static_cast<uint8_t>(std::lround(255.0 * strength * outside));
+            uint8_t* p = row + static_cast<size_t>(x) * 4;
+            p[0] = p[1] = p[2] = v;
+            p[3] = 255;
+        }
     }
     return out;
 }

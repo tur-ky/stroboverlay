@@ -70,9 +70,3 @@ MenuActions MenuHost::Frame(MenuContext& ctx) {
     return actions;
 }
 
-void MenuHost::Clear() {
-    if (!EnsureTarget()) return;
-    const float clear[4] = {0, 0, 0, 0};
-    renderer_->Context()->ClearRenderTargetView(target_.Get(), clear);
-    renderer_->MenuSwapChain()->Present(0, 0);
-}

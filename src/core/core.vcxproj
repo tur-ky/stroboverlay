@@ -37,11 +37,21 @@
   <ItemGroup>
     <ClCompile Include="strobe_clock.cpp" />
     <ClCompile Include="settings.cpp" />
+    <ClCompile Include="session_plan.cpp" />
+    <ClCompile Include="levels.cpp" />
+    <ClCompile Include="focus.cpp" />
+    <ClCompile Include="hotkeys.cpp" />
     <ClCompile Include="image_compose.cpp" />
     <ClCompile Include="monitors.cpp" />
     <ClCompile Include="menu.cpp" />
     <ClCompile Include="menu_theme.cpp" />
     <ClCompile Include="process_probe.cpp" />
+    <ClCompile Include="local_time.cpp" />
+    <ClCompile Include="csv.cpp" />
+    <ClCompile Include="anticipation_test.cpp" />
+    <ClCompile Include="score_history.cpp" />
+    <ClCompile Include="test_view.cpp" />
+    <ClCompile Include="progress_view.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" />
