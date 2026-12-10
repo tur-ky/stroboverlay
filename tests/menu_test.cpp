@@ -138,3 +138,68 @@ TEST(shape_mask_panel_offers_presets_and_sliders) {
     CHECK(!Contains(labels, "Size"));
     CHECK(Contains(labels, "Strength"));
 }
+
+namespace {
+
+// Text of the flash-rate readout, or empty when none was drawn.
+std::string RateText(AppSettings& settings) {
+    Frame frame;
+    MenuContext ctx = MakeContext(settings);
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Timing, &labels);
+    for (const std::string& l : labels) {
+        if (l.find(" Hz,") != std::string::npos || l.find("game ") != std::string::npos ||
+            l.find("game,") != std::string::npos) {
+            return l;
+        }
+    }
+    return "";
+}
+
+}  // namespace
+
+TEST(timing_shows_flash_rate_and_duty) {
+    AppSettings s;
+    s.strobe.refreshAuto = false;
+    s.strobe.timing.mode = TimingMode::Ms;
+    s.strobe.timing.onMs = 250;
+    s.strobe.timing.offMs = 250;
+    CHECK(RateText(s) == "2.0 Hz, 50% duty");
+    s.strobe.timing.jitterPct = 10;
+    CHECK(RateText(s) == "About 2.0 Hz, 50% duty");
+}
+
+TEST(timing_rate_readout_edge_cases) {
+    AppSettings s;
+    s.strobe.timing.mode = TimingMode::Ms;
+    s.strobe.timing.onMs = 100;
+    s.strobe.timing.offMs = 0;
+    CHECK(RateText(s) == "Solid, game hidden");
+    s.strobe.timing.onMs = 0;
+    s.strobe.timing.offMs = 100;
+    CHECK(RateText(s) == "No strobe, game visible");
+    s.strobe.timing.offMs = 0;
+    CHECK(RateText(s) == "No strobe, game visible");
+}
+
+TEST(timing_has_a_jitter_slider_in_both_modes) {
+    for (TimingMode mode : {TimingMode::Ms, TimingMode::Frames}) {
+        Frame frame;
+        AppSettings settings;
+        settings.strobe.timing.mode = mode;
+        MenuContext ctx = MakeContext(settings);
+        std::vector<std::string> labels;
+        frame.Draw(ctx, MenuSection::Timing, &labels);
+        CHECK(Contains(labels, "Jitter"));
+    }
+}
+
+TEST(clamp_limits_jitter) {
+    TimingSettings t;
+    t.jitterPct = 150;
+    ClampTiming(t);
+    CHECK(t.jitterPct == 90.0);
+    t.jitterPct = -5;
+    ClampTiming(t);
+    CHECK(t.jitterPct == 0.0);
+}

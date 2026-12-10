@@ -51,6 +51,8 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     t.onMs = ReadDouble(file, L"overlay", L"on_ms", -1e-9, 100000.0, t.onMs);
     t.offMs = ReadDouble(file, L"overlay", L"off_ms", -1e-9, 100000.0, t.offMs);
 
+    t.jitterPct = ReadDouble(file, L"overlay", L"jitter_pct", 0.0, 90.0, t.jitterPct);
+
     std::wstring refresh = ReadString(file, L"overlay", L"refresh_hz");
     if (_wcsicmp(refresh.c_str(), L"auto") == 0) {
         s.refreshAuto = true;
@@ -101,6 +103,7 @@ static void WriteStrobe(const std::wstring& file, const StrobeSettings& s) {
     WriteValue(file, L"overlay", L"off_frames", std::to_wstring(t.offFrames));
     WriteValue(file, L"overlay", L"on_ms", FormatDouble(t.onMs));
     WriteValue(file, L"overlay", L"off_ms", FormatDouble(t.offMs));
+    WriteValue(file, L"overlay", L"jitter_pct", FormatDouble(t.jitterPct));
     WriteValue(file, L"overlay", L"refresh_hz", s.refreshAuto ? L"auto" : FormatDouble(t.refreshHz));
 
     wchar_t color[16];

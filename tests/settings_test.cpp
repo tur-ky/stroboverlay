@@ -22,6 +22,12 @@ TEST(old_config_keeps_manual_refresh) {
     CHECK(s.toggle.vk == '3');
 }
 
+TEST(old_config_has_no_jitter) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\non_frames=100\r\n");
+    CHECK(LoadAppSettings(p).strobe.timing.jitterPct == 0.0);
+}
+
 TEST(missing_config_gives_auto_refresh_defaults) {
     AppSettings s = LoadAppSettings(MakeTempDir() + L"nope.ini");
     CHECK(s.strobe.refreshAuto);
@@ -54,6 +60,7 @@ TEST(settings_round_trip_all_fields) {
     a.strobe.timing.onFrames = 7;
     a.strobe.timing.offFrames = 9;
     a.strobe.timing.refreshHz = 399.5;
+    a.strobe.timing.jitterPct = 15;
     a.strobe.refreshAuto = false;
     a.strobe.fill = FillKind::Image;
     a.strobe.colorRgb = 0x12AB34;
@@ -72,6 +79,7 @@ TEST(settings_round_trip_all_fields) {
     CHECK(b.strobe.timing.onFrames == 7);
     CHECK(b.strobe.timing.offFrames == 9);
     CHECK(b.strobe.timing.refreshHz == 399.5);
+    CHECK(b.strobe.timing.jitterPct == 15.0);
     CHECK(!b.strobe.refreshAuto);
     CHECK(b.strobe.fill == FillKind::Image);
     CHECK(b.strobe.colorRgb == 0x12AB34);

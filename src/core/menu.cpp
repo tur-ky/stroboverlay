@@ -1,6 +1,7 @@
 #include "core/menu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "imgui.h"
@@ -133,10 +134,31 @@ void DrawTiming(MenuContext& ctx, MenuActions& actions) {
         }
     }
 
+    Label("Jitter");
+    const double jitterLo = 0.0, jitterHi = 90.0;
+    ImGui::SetNextItemWidth(-1.0f);
+    changed |= ImGui::SliderScalar("##jitter", ImGuiDataType_Double, &t.jitterPct, &jitterLo,
+                                   &jitterHi, "%.0f%%");
+
     if (changed) {
         ClampTiming(t);
         actions.strobeSettingsChanged = true;
     }
+
+    const FlashRate rate = ComputeFlashRate(StrobeDurations(s, ctx.detectedHz));
+    char text[64];
+    if (rate.kind == FlashRate::Kind::NoStrobe) {
+        snprintf(text, sizeof(text), "No strobe, game visible");
+    } else if (rate.kind == FlashRate::Kind::Solid) {
+        snprintf(text, sizeof(text), "Solid, game hidden");
+    } else {
+        const char* fmt = rate.hz >= 100.0 ? "%.0f" : (rate.hz >= 1.0 ? "%.1f" : "%.2f");
+        char hz[16];
+        snprintf(hz, sizeof(hz), fmt, rate.hz);
+        snprintf(text, sizeof(text), "%s%s Hz, %.0f%% duty", t.jitterPct > 0.0 ? "About " : "", hz,
+                 rate.dutyPct);
+    }
+    Hint(text);
 }
 
 void DrawThumbnails(MenuContext& ctx, const std::vector<std::wstring>& files, std::wstring& selected,
@@ -415,6 +437,7 @@ void ClampTiming(TimingSettings& t) {
     t.offFrames = std::clamp(t.offFrames, 0, 9999);
     if (!(t.refreshHz > 0.0)) t.refreshHz = 60.0;
     t.refreshHz = std::min(t.refreshHz, 9999.0);
+    t.jitterPct = std::isfinite(t.jitterPct) ? std::clamp(t.jitterPct, 0.0, 90.0) : 0.0;
 }
 
 MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {
