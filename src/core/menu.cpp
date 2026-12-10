@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "core/hotkeys.h"
 #include "core/menu_widgets.h"
 #include "core/progress_view.h"
 #include "imgui.h"
@@ -37,6 +38,8 @@ const RailItem kRail[] = {
     {MenuSection::Profiles, "\xEE\xA3\xB1", "Profiles"},
     {MenuSection::Display, "\xEE\x9F\xB4", "Display"},
     {MenuSection::Session, "\xEE\xA0\xA3", "Session"},
+    {MenuSection::Progress, "\xEE\xA7\x92", "Progress"},
+    {MenuSection::Hotkeys, "\xEE\x9D\xA5", "Hotkeys"},
 };
 
 void Log(const char* text) {
@@ -435,6 +438,31 @@ void DrawSession(MenuContext& ctx, MenuActions& actions) {
     if (LoggedButton("Start session")) actions.startSession = true;
 }
 
+void DrawHotkeys(MenuContext& ctx, MenuActions& actions) {
+    const float labelWidth = 170.0f * ImGui::GetStyle().FontScaleDpi;
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        const bool capturing = ctx.capturingHotkey == i;
+        Label(HotkeyActionLabel(action));
+        ImGui::SameLine(labelWidth);
+        const std::string keys =
+            capturing ? "Press keys..." : ToUtf8(FormatHotkey(HotkeyOf(*ctx.settings, action)));
+        ImGui::PushID(i);
+        if (LoggedButton(keys.c_str(), ImVec2(-1.0f, 0.0f))) {
+            if (capturing) {
+                actions.cancelCapture = true;
+            } else {
+                actions.captureHotkey = i;
+            }
+        }
+        ImGui::PopID();
+    }
+    if (ctx.capturingHotkey >= 0) Hint("Press the new keys. Esc cancels.");
+    if (!ctx.hotkeyNote.empty()) Hint(ToUtf8(ctx.hotkeyNote).c_str());
+    Hint("Next and previous profile go through Profiles in name order.");
+    if (LoggedButton("Reset to defaults")) actions.resetHotkeys = true;
+}
+
 void DrawContent(MenuContext& ctx, MenuSection section, MenuActions& actions) {
     switch (section) {
         case MenuSection::Timing:
@@ -457,6 +485,9 @@ void DrawContent(MenuContext& ctx, MenuSection section, MenuActions& actions) {
             break;
         case MenuSection::Progress:
             DrawProgress(ctx, actions);
+            break;
+        case MenuSection::Hotkeys:
+            DrawHotkeys(ctx, actions);
             break;
     }
 }
@@ -554,6 +585,8 @@ MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {
     Label(SectionName(section));
     ImGui::Separator();
     DrawContent(ctx, section, actions);
+    // Leaving the section stops waiting for keys, so typing elsewhere in the menu works.
+    if (ctx.capturingHotkey >= 0 && section != MenuSection::Hotkeys) actions.cancelCapture = true;
     ImGui::EndChild();
 
     const float buttonY = size.y - padding - ImGui::GetFrameHeight();

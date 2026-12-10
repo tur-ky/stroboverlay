@@ -244,3 +244,31 @@ TEST(resting_session_still_offers_a_stop_button) {
     CHECK(Contains(labels, "Stop session"));
     CHECK(!Contains(labels, "Start strobe"));
 }
+
+TEST(hotkeys_section_lists_every_hotkey) {
+    Frame frame;
+    AppSettings settings;
+    MenuContext ctx = MakeContext(settings);
+    std::vector<std::string> labels;
+    frame.Draw(ctx, MenuSection::Hotkeys, &labels);
+    for (const char* text : {"Start or stop strobe", "Panic: stop and quit", "Show or hide menu",
+                             "Previous profile", "Next profile", "Ctrl+Shift+3", "Ctrl+Shift+4",
+                             "Reset to defaults"}) {
+        CHECK(Contains(labels, text));
+    }
+}
+
+TEST(hotkey_capture_shows_waiting_and_ends_when_section_changes) {
+    Frame frame;
+    AppSettings settings;
+    MenuContext ctx = MakeContext(settings);
+    ctx.capturingHotkey = 0;
+    std::vector<std::string> labels;
+    MenuActions actions = frame.Draw(ctx, MenuSection::Hotkeys, &labels);
+    CHECK(Contains(labels, "Press keys..."));
+    CHECK(!Contains(labels, "Ctrl+Shift+3"));
+    CHECK(!actions.cancelCapture);
+    labels.clear();
+    actions = frame.Draw(ctx, MenuSection::Timing, &labels);
+    CHECK(actions.cancelCapture);
+}

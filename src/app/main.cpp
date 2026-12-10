@@ -17,6 +17,7 @@
 #include "app/strobe_worker.h"
 #include "core/anticipation_test.h"
 #include "core/focus.h"
+#include "core/hotkeys.h"
 #include "core/image_compose.h"
 #include "core/levels.h"
 #include "core/local_time.h"
@@ -29,7 +30,8 @@
 
 namespace {
 
-enum HotkeyId { kToggle = 1, kPanic = 2, kShowGui = 3 };
+// RegisterHotKey ids are the HotkeyAction index plus one.
+int HotkeyId(HotkeyAction action) { return static_cast<int>(action) + 1; }
 const DWORD kMenuFrameMs = 16;
 // Timer 1 on the overlay window is the topmost check. A timer message is dispatched in every
 // loop, including the idle one and the import dialog, so a session never needs the menu.
@@ -98,6 +100,12 @@ private:
     void ApplyMonitor();
     void RefreshMonitors();
     void RegisterHotkeys();
+    void UnregisterHotkeys();
+    void StartCapture(int action);
+    void EndCapture();
+    void OnCaptureKey(UINT vk);
+    void ResetHotkeys();
+    void StepToProfile(int direction);
     void StartTest();
     void UpdateTest();
     void FinishTest();
@@ -115,6 +123,10 @@ private:
     AssetStore assets_;
     std::vector<std::wstring> images_, masks_, profiles_;
     std::wstring warning_, displayWarning_, hotkeyWarning_;
+    // While the Hotkeys section waits for a key press, every hotkey is unregistered so the press
+    // arrives as a key message, even when it is one of ours.
+    int capturing_ = -1;
+    std::wstring hotkeyNote_;
     HWND trayOwner_ = nullptr;
     UINT taskbarCreated_ = 0;
     bool strobeWanted_ = false;
@@ -252,13 +264,93 @@ void App::RegisterHotkeys() {
     const auto reg = [this](int id, const Hotkey& key) {
         return RegisterHotKey(window_.Handle(), id, key.mods | MOD_NOREPEAT, key.vk) != 0;
     };
-    const bool toggleOk = reg(kToggle, settings_.toggle);
-    const bool panicOk = reg(kPanic, settings_.panic);
-    const bool showOk = reg(kShowGui, settings_.showGui);
-    canReopenMenu_ = panicOk || showOk;
-    if (toggleOk && panicOk && showOk) return;
-    hotkeyWarning_ = L"A hotkey is in use by another app. Change it in config.ini.";
-    ShowDesktopNotice(window_.Handle(), L"Stroboverlay", hotkeyWarning_.c_str());
+    UnregisterHotkeys();
+    bool ok[kHotkeyActionCount] = {};
+    std::wstring taken;
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        ok[i] = reg(HotkeyId(action), HotkeyOf(settings_, action));
+        if (ok[i]) continue;
+        if (!taken.empty()) taken += L", ";
+        taken += FormatHotkey(HotkeyOf(settings_, action));
+    }
+    canReopenMenu_ = ok[static_cast<int>(HotkeyAction::Panic)] ||
+                     ok[static_cast<int>(HotkeyAction::ShowMenu)];
+    const std::wstring before = hotkeyWarning_;
+    hotkeyWarning_ = taken.empty() ? L""
+                                   : L"In use by another app: " + taken + L". Change it in Hotkeys.";
+    if (!hotkeyWarning_.empty() && hotkeyWarning_ != before) {
+        ShowDesktopNotice(window_.Handle(), L"Stroboverlay", hotkeyWarning_.c_str());
+    }
+}
+
+void App::UnregisterHotkeys() {
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        UnregisterHotKey(window_.Handle(), HotkeyId(static_cast<HotkeyAction>(i)));
+    }
+}
+
+void App::StartCapture(int action) {
+    if (action < 0 || action >= kHotkeyActionCount) return;
+    capturing_ = action;
+    hotkeyNote_.clear();
+    UnregisterHotkeys();
+}
+
+void App::EndCapture() {
+    if (capturing_ < 0) return;
+    capturing_ = -1;
+    RegisterHotkeys();
+}
+
+void App::OnCaptureKey(UINT vk) {
+    if (vk == VK_ESCAPE) {
+        hotkeyNote_.clear();
+        EndCapture();
+        return;
+    }
+    Hotkey key;
+    if (!HotkeyFromKeyPress(vk, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0,
+                            GetKeyState(VK_SHIFT) < 0,
+                            GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0, key)) {
+        return;  // A modifier on its own: wait for the key that goes with it.
+    }
+    const HotkeyAction action = static_cast<HotkeyAction>(capturing_);
+    const HotkeyCheck check = CheckHotkey(settings_, action, key);
+    if (check != HotkeyCheck::Ok) {
+        hotkeyNote_ = std::wstring(FormatHotkey(key)) + L": " + HotkeyCheckReason(check);
+        return;
+    }
+    HotkeyOf(settings_, action) = key;
+    hotkeyNote_.clear();
+    Save();
+    EndCapture();
+}
+
+void App::ResetHotkeys() {
+    const AppSettings defaults;
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        HotkeyOf(settings_, action) = HotkeyOf(defaults, action);
+    }
+    hotkeyNote_.clear();
+    capturing_ = -1;
+    Save();
+    RegisterHotkeys();
+}
+
+// Level presets are plain profiles, so stepping through profiles steps through levels.
+void App::StepToProfile(int direction) {
+    RefreshAssets();
+    const std::wstring name = StepProfile(profiles_, settings_.currentProfile, direction);
+    if (name.empty()) {
+        ShowDesktopNotice(window_.Handle(), L"Stroboverlay",
+                          direction > 0 ? L"Already on the last profile." : L"Already on the first profile.");
+        return;
+    }
+    LoadProfileByName(name);
+    Save();
+    ShowDesktopNotice(window_.Handle(), L"Stroboverlay", (L"Profile: " + name).c_str());
 }
 
 // The one place that starts and stops the worker. It also keeps the focus target in step
@@ -387,8 +479,10 @@ void App::OpenMenu() {
 }
 
 void App::CloseMenu() {
+    if (!menuOpen_) return;
+    EndCapture();
     // With no hotkey left to get back, the menu is the only way to stop the strobe.
-    if (!menuOpen_ || !canReopenMenu_) return;
+    if (!canReopenMenu_) return;
     menuOpen_ = false;
     test_.reset();
     renderer_.ShowMenuLayer(false);
@@ -424,6 +518,8 @@ void App::DrawMenuFrame() {
         ctx.warning += *text;
     }
     ctx.progress = &progress_;
+    ctx.capturingHotkey = capturing_;
+    ctx.hotkeyNote = hotkeyNote_;
     ctx.thumbnail = [this](const std::wstring& file) -> void* { return assets_.Thumbnail(file); };
 
     const StrobeSettings before = settings_.strobe;
@@ -449,6 +545,12 @@ void App::DrawMenuFrame() {
         settings_.monitor = actions.selectMonitor;
         RefreshMonitors();
     }
+    if (actions.cancelCapture) {
+        hotkeyNote_.clear();
+        EndCapture();
+    }
+    if (actions.captureHotkey >= 0) StartCapture(actions.captureHotkey);
+    if (actions.resetHotkeys) ResetHotkeys();
     if (actions.toggleStrobe) ToggleStrobe();
     if (actions.startSession) StartSession();
     if (actions.closeMenu) CloseMenu();
@@ -557,9 +659,11 @@ void App::Quit() {
 }
 
 void App::HandleHotkey(WPARAM id) {
-    if (id == kToggle) ToggleStrobe();
-    if (id == kPanic) Quit();
-    if (id == kShowGui && !importing_) {
+    if (id == HotkeyId(HotkeyAction::ToggleStrobe)) ToggleStrobe();
+    if (id == HotkeyId(HotkeyAction::Panic)) Quit();
+    if (id == HotkeyId(HotkeyAction::PreviousProfile) && !importing_) StepToProfile(-1);
+    if (id == HotkeyId(HotkeyAction::NextProfile) && !importing_) StepToProfile(1);
+    if (id == HotkeyId(HotkeyAction::ShowMenu) && !importing_) {
         if (menuOpen_) {
             CloseMenu();
         } else {
@@ -578,6 +682,14 @@ bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
         case WM_HOTKEY:
             HandleHotkey(wp);
             return true;
+        case WM_CHAR:
+        case WM_SYSCHAR:
+            // The press that set a hotkey must not also type into the menu or ring the bell.
+            if (capturing_ >= 0) {
+                result = 0;
+                return true;
+            }
+            return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
         case WM_CLOSE:
             Quit();
             return true;
@@ -585,6 +697,13 @@ bool App::HandleWindowMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
             if (test_) test_->Click(TestNow());
             return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
         case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (capturing_ >= 0) {
+                OnCaptureKey(static_cast<UINT>(wp));
+                result = 0;
+                return true;
+            }
+            if (msg == WM_SYSKEYDOWN) return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
             // Bit 30 is set on auto-repeat, which isn't a new press.
             if (test_ && wp == VK_SPACE && !(lp & (1 << 30))) test_->Click(TestNow());
             return menu_.HandleMessage(window_.Handle(), msg, wp, lp, result);
@@ -633,10 +752,12 @@ void App::HandleProfiles(const MenuActions& actions) {
     if (!actions.saveProfile.empty()) {
         CreateDirectoryW((exeDir_ + L"profiles").c_str(), nullptr);
         SaveProfile(ProfilePath(actions.saveProfile), settings_.strobe);
+        settings_.currentProfile = actions.saveProfile;
         RefreshAssets();
     }
     if (!actions.deleteProfile.empty()) {
         DeleteFileW(ProfilePath(actions.deleteProfile).c_str());
+        if (settings_.currentProfile == actions.deleteProfile) settings_.currentProfile.clear();
         RefreshAssets();
     }
     if (!actions.loadProfile.empty()) LoadProfileByName(actions.loadProfile);
@@ -646,6 +767,7 @@ void App::LoadProfileByName(const std::wstring& name) {
     // A profile replaces the plan too, so a running session ends. The strobe stays as it is.
     EndSession();
     settings_.strobe = LoadProfile(ProfilePath(name), StrobeSettings{});
+    settings_.currentProfile = name;
     ClampTiming(settings_.strobe.timing);
     ApplyDurations();
     Recompose();
@@ -701,9 +823,7 @@ void App::Shutdown() {
     g_app = nullptr;
     test_.reset();
     Save();
-    UnregisterHotKey(window_.Handle(), kToggle);
-    UnregisterHotKey(window_.Handle(), kPanic);
-    UnregisterHotKey(window_.Handle(), kShowGui);
+    UnregisterHotkeys();
     menu_.Shutdown();
     RemoveTrayIcon(window_.Handle());
     if (trayOwner_) DestroyWindow(trayOwner_);

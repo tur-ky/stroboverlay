@@ -1,5 +1,7 @@
 #include "core/settings.h"
 
+#include "core/hotkeys.h"
+
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
@@ -150,6 +152,15 @@ static void ReadHotkey(const std::wstring& file, const wchar_t* key, Hotkey& hot
     if (ParseHotkey(ReadString(file, L"hotkeys", key), parsed)) hotkey = parsed;
 }
 
+static void WriteHotkey(const std::wstring& file, const wchar_t* key, const Hotkey& hotkey) {
+    Hotkey existing;
+    if (ParseHotkey(ReadString(file, L"hotkeys", key), existing) && existing.mods == hotkey.mods &&
+        existing.vk == hotkey.vk) {
+        return;
+    }
+    WriteValue(file, L"hotkeys", key, FormatHotkey(hotkey));
+}
+
 AppSettings LoadAppSettings(const std::wstring& iniPath) {
     AppSettings s;
     StrobeSettings defaults;
@@ -157,9 +168,11 @@ AppSettings LoadAppSettings(const std::wstring& iniPath) {
     s.strobe = ReadStrobe(iniPath, defaults);
     s.monitor = ReadString(iniPath, L"display", L"monitor");
     s.pauseOnFocusLoss = ReadFlag(iniPath, L"display", L"pause_on_focus_loss", s.pauseOnFocusLoss);
-    ReadHotkey(iniPath, L"toggle", s.toggle);
-    ReadHotkey(iniPath, L"panic", s.panic);
-    ReadHotkey(iniPath, L"showgui", s.showGui);
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        ReadHotkey(iniPath, HotkeyActionKey(action), HotkeyOf(s, action));
+    }
+    s.currentProfile = ReadString(iniPath, L"profiles", L"current");
     s.levelsSeeded = ReadFlag(iniPath, L"profiles", L"levels_seeded", false);
     return s;
 }
@@ -169,6 +182,11 @@ void SaveAppSettings(const std::wstring& iniPath, const AppSettings& settings) {
     WriteValue(iniPath, L"display", L"monitor", settings.monitor);
     WriteValue(iniPath, L"profiles", L"levels_seeded", settings.levelsSeeded ? L"1" : L"0");
     WriteValue(iniPath, L"display", L"pause_on_focus_loss", settings.pauseOnFocusLoss ? L"1" : L"0");
+    WriteValue(iniPath, L"profiles", L"current", settings.currentProfile);
+    for (int i = 0; i < kHotkeyActionCount; ++i) {
+        const HotkeyAction action = static_cast<HotkeyAction>(i);
+        WriteHotkey(iniPath, HotkeyActionKey(action), HotkeyOf(settings, action));
+    }
 }
 
 StrobeSettings LoadProfile(const std::wstring& path, const StrobeSettings& base) {
@@ -192,6 +210,16 @@ std::vector<std::wstring> ListProfiles(const std::wstring& dir) {
     FindClose(find);
     std::sort(names.begin(), names.end());
     return names;
+}
+
+std::wstring StepProfile(const std::vector<std::wstring>& profiles, const std::wstring& current,
+                         int direction) {
+    if (profiles.empty()) return L"";
+    const auto it = std::find(profiles.begin(), profiles.end(), current);
+    if (it == profiles.end()) return direction > 0 ? profiles.front() : profiles.back();
+    const ptrdiff_t index = (it - profiles.begin()) + (direction > 0 ? 1 : -1);
+    if (index < 0 || index >= static_cast<ptrdiff_t>(profiles.size())) return L"";
+    return profiles[static_cast<size_t>(index)];
 }
 
 bool IsValidProfileName(const std::wstring& name) {

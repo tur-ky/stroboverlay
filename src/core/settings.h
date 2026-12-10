@@ -43,17 +43,25 @@ struct AppSettings {
     Hotkey toggle{MOD_CONTROL | MOD_SHIFT, '3'};
     Hotkey panic{MOD_CONTROL | MOD_SHIFT, '5'};
     Hotkey showGui{MOD_CONTROL | MOD_SHIFT, '1'};
+    // Step through the profiles in name order, so Level 1 to Level 8 go up one at a time.
+    Hotkey previousProfile{MOD_CONTROL | MOD_SHIFT, '2'};
+    Hotkey nextProfile{MOD_CONTROL | MOD_SHIFT, '4'};
+    std::wstring currentProfile;  // Last profile loaded or saved, where stepping starts.
     bool levelsSeeded = false;  // Level 1 to 8 are written once, so deleting one sticks.
 };
 
 AppSettings LoadAppSettings(const std::wstring& iniPath);
-// Hotkeys are read-only here: they are edited by hand in config.ini.
+// A hotkey whose text in config.ini already reads back the same is left as typed.
 void SaveAppSettings(const std::wstring& iniPath, const AppSettings& settings);
 
 StrobeSettings LoadProfile(const std::wstring& path, const StrobeSettings& base);
 void SaveProfile(const std::wstring& path, const StrobeSettings& settings);
 std::vector<std::wstring> ListProfiles(const std::wstring& dir);
 bool IsValidProfileName(const std::wstring& name);
+// The profile one step from `current` in `profiles` (sorted), or empty past either end.
+// With no current profile, or one that is gone, next gives the first and previous the last.
+std::wstring StepProfile(const std::vector<std::wstring>& profiles, const std::wstring& current,
+                         int direction);
 
 bool ParseHotkey(const std::wstring& text, Hotkey& out);
 
