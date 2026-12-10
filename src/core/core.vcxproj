@@ -44,6 +44,12 @@
     <ClCompile Include="menu.cpp" />
     <ClCompile Include="menu_theme.cpp" />
     <ClCompile Include="process_probe.cpp" />
+    <ClCompile Include="local_time.cpp" />
+    <ClCompile Include="csv.cpp" />
+    <ClCompile Include="anticipation_test.cpp" />
+    <ClCompile Include="score_history.cpp" />
+    <ClCompile Include="test_view.cpp" />
+    <ClCompile Include="progress_view.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp" />

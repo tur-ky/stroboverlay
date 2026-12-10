@@ -4,9 +4,10 @@
 #include <vector>
 
 #include "core/monitors.h"
+#include "core/progress_state.h"
 #include "core/settings.h"
 
-enum class MenuSection { Timing, Appearance, Mask, Profiles, Display, Session };
+enum class MenuSection { Timing, Appearance, Mask, Profiles, Display, Session, Progress };
 
 struct MenuContext {
     AppSettings* settings = nullptr;
@@ -23,6 +24,7 @@ struct MenuContext {
     std::wstring activeMonitor;
     // Returns an ImTextureID for an asset, so core stays free of graphics types.
     std::function<void*(const std::wstring& relativePath)> thumbnail;
+    ProgressState* progress = nullptr;
 };
 
 struct MenuActions {
@@ -30,6 +32,7 @@ struct MenuActions {
     bool importImage = false, importMask = false, startSession = false;
     std::wstring loadProfile, saveProfile, deleteProfile;
     std::wstring selectMonitor;
+    ProgressActions progress;
 };
 
 // A delete needs asking for twice, for the same name.
