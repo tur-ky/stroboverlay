@@ -40,7 +40,9 @@ std::vector<std::wstring> AssetStore::List(const wchar_t* subdir) const {
     return names;
 }
 
-bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative) {
+bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative,
+                        std::wstring& error) {
+    error.clear();
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&dialog)))) {
@@ -59,7 +61,10 @@ bool AssetStore::Import(HWND owner, const wchar_t* subdir, std::wstring& outRela
 
     const std::wstring relDir = std::wstring(subdir) + L"\\";
     std::wstring name;
-    if (!ImportAsset(source, exeDir_ + relDir, name)) return false;
+    if (!ImportAsset(source, exeDir_ + relDir, name)) {
+        error = L"Couldn't copy the file into " + std::wstring(subdir) + L".";
+        return false;
+    }
     outRelative = relDir + name;
     return true;
 }

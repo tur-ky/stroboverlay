@@ -99,8 +99,57 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     return s;
 }
 
+// True when the text has a character the ANSI code page can't hold.
+static bool NeedsUnicode(const std::wstring& text) {
+    if (text.empty()) return false;
+    BOOL lossy = FALSE;
+    WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text.c_str(), static_cast<int>(text.size()),
+                        nullptr, 0, nullptr, &lossy);
+    return lossy != FALSE;
+}
+
+// The profile API writes a file in the ANSI code page unless the file is already UTF-16, so an
+// image name with other characters would come back as "?". Rewrites the file as UTF-16LE with a
+// BOM, keeping every line, so such values survive. Only done when a value needs it, so a plain
+// config.ini stays the text file people edit by hand.
+static void EnsureUnicodeFile(const std::wstring& file) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::string bytes;
+    if (h != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER size{};
+        if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (1 << 24)) {
+            bytes.resize(static_cast<size_t>(size.QuadPart));
+            DWORD read = 0;
+            if (!ReadFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) read = 0;
+            bytes.resize(read);
+        }
+        CloseHandle(h);
+    }
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xFE) {
+        return;  // Already UTF-16LE.
+    }
+    std::wstring text;
+    if (!bytes.empty()) {
+        const int n = MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+        text.resize(static_cast<size_t>(n));
+        MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), n);
+    }
+    h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    const wchar_t bom = 0xFEFF;
+    DWORD written = 0;
+    WriteFile(h, &bom, sizeof(bom), &written, nullptr);
+    if (!text.empty()) {
+        WriteFile(h, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
+    }
+    CloseHandle(h);
+}
+
 static void WriteValue(const std::wstring& file, const wchar_t* section, const wchar_t* key,
                        const std::wstring& value) {
+    if (NeedsUnicode(value)) EnsureUnicodeFile(file);
     WritePrivateProfileStringW(section, key, value.c_str(), file.c_str());
 }
 

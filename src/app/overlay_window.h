@@ -15,7 +15,6 @@ public:
     void Place(const RECT& rect);
     void SetMenuInteractive(bool interactive);
     void SetVisible(bool visible);
-    bool Visible() const { return visible_; }
     HWND Handle() const { return hwnd_; }
 
 private:

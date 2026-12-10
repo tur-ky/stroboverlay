@@ -122,6 +122,44 @@ TEST(save_keeps_existing_hotkey_text) {
     CHECK(std::wstring(buf) == L"CTRL+ALT+F2");
 }
 
+TEST(non_ansi_names_survive_a_save) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\n; keep me\r\non_frames=5\r\n");
+    AppSettings s = LoadAppSettings(p);
+    s.strobe.imageFile = L"images\\中文Ж.png";
+    s.currentProfile = L"水 level";
+    SaveAppSettings(p, s);
+    AppSettings back = LoadAppSettings(p);
+    CHECK(back.strobe.imageFile == s.strobe.imageFile);
+    CHECK(back.currentProfile == s.currentProfile);
+    CHECK(back.strobe.timing.onFrames == 5);
+    // The comment line is still there after the file turned UTF-16.
+    FILE* f = nullptr;
+    _wfopen_s(&f, p.c_str(), L"rb");
+    std::wstring all;
+    if (f) {
+        wchar_t buf[2048] = {0};
+        const size_t n = fread(buf, sizeof(wchar_t), 2047, f);
+        fclose(f);
+        all.assign(buf, n);
+    }
+    CHECK(all.find(L"; keep me") != std::wstring::npos);
+}
+
+TEST(ascii_config_stays_a_plain_text_file) {
+    std::wstring p = MakeTempDir() + L"config.ini";
+    WriteTextFile(p, "[overlay]\r\non_frames=5\r\n");
+    SaveAppSettings(p, LoadAppSettings(p));
+    FILE* f = nullptr;
+    _wfopen_s(&f, p.c_str(), L"rb");
+    unsigned char head[2] = {0};
+    if (f) {
+        fread(head, 1, 2, f);
+        fclose(f);
+    }
+    CHECK(!(head[0] == 0xFF && head[1] == 0xFE));
+}
+
 TEST(bad_color_falls_back_to_black) {
     std::wstring p = MakeTempDir() + L"config.ini";
     WriteTextFile(p, "[appearance]\r\ncolor=zzz\r\n");

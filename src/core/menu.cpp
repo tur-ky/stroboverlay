@@ -301,15 +301,19 @@ std::wstring ToWide(const char* utf8) {
 }
 
 std::string ToUtf8(const std::wstring& wide) {
-    char buf[512] = {0};
-    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, buf, 511, nullptr, nullptr);
-    return buf;
+    const int n = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return "";
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, out.data(), n, nullptr, nullptr);
+    out.resize(static_cast<size_t>(n - 1));
+    return out;
 }
 
 void DrawProfiles(MenuContext& ctx, MenuActions& actions) {
     static std::wstring selected;
     static char nameBuffer[65] = {0};
     static ConfirmState confirm;
+    static ConfirmState overwrite;
     static bool nameRejected = false;
 
     if (ctx.profiles.empty()) Hint("Save your current settings as a profile.");
@@ -321,7 +325,13 @@ void DrawProfiles(MenuContext& ctx, MenuActions& actions) {
     for (const std::wstring& name : ctx.profiles) {
         const std::string label = ToUtf8(name);
         Log(label.c_str());
-        if (ImGui::Selectable(label.c_str(), name == selected)) selected = name;
+        // ImGui cuts a label at "##", so the row gets an id of its own and draws the name as text.
+        ImGui::PushID(label.c_str());
+        const ImVec2 row = ImGui::GetCursorPos();
+        if (ImGui::Selectable("##row", name == selected)) selected = name;
+        ImGui::SetCursorPos(row);
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::PopID();
     }
     ImGui::PopStyleVar();
     ImGui::EndChild();
@@ -341,15 +351,23 @@ void DrawProfiles(MenuContext& ctx, MenuActions& actions) {
                             78.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::InputTextWithHint("##name", "aim warmup", nameBuffer, sizeof(nameBuffer));
     ImGui::SameLine();
-    if (LoggedButton("Save as")) {
-        const std::wstring name = ToWide(nameBuffer);
-        nameRejected = !IsValidProfileName(name);
-        if (!nameRejected) {
-            actions.saveProfile = name;
-            selected = name;
+    const std::wstring typed = ToWide(nameBuffer);
+    const bool overwriting = !typed.empty() && overwrite.pending == typed;
+    if (LoggedButton(overwriting ? "Overwrite" : "Save as")) {
+        nameRejected = !IsValidProfileName(typed);
+        // Profile files are case-insensitive, so "level 1" is Level 1.
+        const bool exists =
+            std::any_of(ctx.profiles.begin(), ctx.profiles.end(), [&typed](const std::wstring& p) {
+                return _wcsicmp(p.c_str(), typed.c_str()) == 0;
+            });
+        if (!nameRejected && (!exists || overwrite.Request(typed))) {
+            actions.saveProfile = typed;
+            selected = typed;
             nameBuffer[0] = 0;
+            overwrite.pending.clear();
         }
     }
+    if (overwriting) Hint("A profile has that name. Click Overwrite to replace it.");
     if (nameRejected) Hint("Use a name without \\ / : * ? \" < > |");
 }
 
@@ -511,7 +529,10 @@ void DrawRail(MenuSection& section, float height) {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                               active ? ImVec4(1, 1, 1, 1) : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
         ImGui::PushStyleColor(ImGuiCol_Text, active ? ImVec4(0, 0, 0, 1) : ImVec4(1, 1, 1, 1));
-        if (ImGui::Button(item.icon, ImVec2(36.0f * scale, 36.0f * scale))) section = item.section;
+        // Without the icon font the glyphs would draw as boxes, so fall back to two letters.
+        char letters[3] = {item.name[0], item.name[1], 0};
+        const char* face = MenuIconsLoaded() ? item.icon : letters;
+        if (ImGui::Button(face, ImVec2(36.0f * scale, 36.0f * scale))) section = item.section;
         ImGui::PopStyleColor(3);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", item.name);
         ImGui::PopID();
@@ -591,11 +612,9 @@ MenuActions DrawMenu(MenuContext& ctx, MenuSection& section) {
 
     const float buttonY = size.y - padding - ImGui::GetFrameHeight();
     if (!ctx.warning.empty()) {
-        char text[256];
-        WideCharToMultiByte(CP_UTF8, 0, ctx.warning.c_str(), -1, text, sizeof(text), nullptr, nullptr);
-        text[sizeof(text) - 1] = 0;
+        const std::string text = ToUtf8(ctx.warning);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + contentWidth);
-        Hint(text);
+        Hint(text.c_str());
         ImGui::PopTextWrapPos();
     }
     ImGui::SetCursorPosY(buttonY);

@@ -50,6 +50,8 @@ public:
 float MenuScaleForDpi(unsigned dpi);
 void ApplyMenuTheme(float dpiScale);
 void LoadMenuFonts(float dpiScale);
+// Whether LoadMenuFonts found the Segoe MDL2 icon font for the rail.
+bool MenuIconsLoaded();
 MenuActions DrawMenu(MenuContext& ctx, MenuSection& section);
 
 // Keeps timing inside what LoadAppSettings accepts back from config.ini.

@@ -123,6 +123,7 @@ private:
     AssetStore assets_;
     std::vector<std::wstring> images_, masks_, profiles_;
     std::wstring warning_, displayWarning_, hotkeyWarning_;
+    std::wstring fileWarning_;  // The last import or save that failed, until the next one works.
     // While the Hotkeys section waits for a key press, every hotkey is unregistered so the press
     // arrives as a key message, even when it is one of ours.
     int capturing_ = -1;
@@ -471,6 +472,8 @@ void App::OpenMenu() {
     previousForeground_ = GameWindow();
     menuOpen_ = true;
     RefreshAssets();
+    // A missing image or mask put back on disk shows up the next time the menu opens.
+    if (!warning_.empty()) Recompose();
     DrawMenuFrame();
     window_.SetMenuInteractive(true);
     UpdateVisibility();
@@ -488,9 +491,9 @@ void App::CloseMenu() {
     renderer_.ShowMenuLayer(false);
     window_.SetMenuInteractive(false);
     UpdateVisibility();
-    if (previousForeground_ && IsWindow(previousForeground_)) {
-        SetForegroundWindow(previousForeground_);
-    }
+    // Whatever was clicked last while the menu was open, else what was in front when it opened.
+    HWND back = (lastExternal_ && IsWindow(lastExternal_)) ? lastExternal_ : previousForeground_;
+    if (back && IsWindow(back)) SetForegroundWindow(back);
     Save();
 }
 
@@ -512,7 +515,7 @@ void App::DrawMenuFrame() {
     ctx.images = images_;
     ctx.masks = masks_;
     ctx.profiles = profiles_;
-    for (const std::wstring* text : {&warning_, &displayWarning_, &hotkeyWarning_}) {
+    for (const std::wstring* text : {&warning_, &displayWarning_, &hotkeyWarning_, &fileWarning_}) {
         if (text->empty()) continue;
         if (!ctx.warning.empty()) ctx.warning += L" ";
         ctx.warning += *text;
@@ -585,7 +588,7 @@ void App::FinishTest() {
                                       monitor_.refreshHz);
     progress_.newBest = IsNewBest(progress_.scores, row);
     const std::wstring path = exeDir_ + L"stats\\test_scores.csv";
-    AppendScore(path, row);
+    fileWarning_ = AppendScore(path, row) ? L"" : L"Couldn't save the score to stats\\test_scores.csv.";
     progress_.scores = LoadScores(path);
     test_.reset();
 }
@@ -594,7 +597,8 @@ void App::ApplyMonitor() {
     const RECT& rc = monitor_.rect;
     menu_.ReleaseTargets();
     window_.Place(rc);
-    renderer_.Resize(rc.right - rc.left, rc.bottom - rc.top);
+    // A failed resize keeps the old size, so rebuild the device at the new one instead.
+    if (!renderer_.Resize(rc.right - rc.left, rc.bottom - rc.top) && !RecoverDevice()) return;
     Recompose();
     ApplyDurations();
     menu_.SetDpiScale(MenuScaleForDpi(GetDpiForWindow(window_.Handle())));
@@ -622,7 +626,6 @@ void App::RefreshMonitors() {
 }
 
 bool App::RecoverDevice() {
-    const bool wasRunning = worker_.Running();
     worker_.SetRunning(false);
     DwmFlush();
     menu_.ReleaseTargets();
@@ -642,7 +645,7 @@ bool App::RecoverDevice() {
     assets_.Init(exeDir_, renderer_.Device());
     Recompose();
     if (menuOpen_) renderer_.ShowMenuLayer(true);
-    worker_.SetRunning(wasRunning);
+    SyncRunning();
     return true;
 }
 
@@ -752,6 +755,9 @@ void App::HandleProfiles(const MenuActions& actions) {
     if (!actions.saveProfile.empty()) {
         CreateDirectoryW((exeDir_ + L"profiles").c_str(), nullptr);
         SaveProfile(ProfilePath(actions.saveProfile), settings_.strobe);
+        fileWarning_ = GetFileAttributesW(ProfilePath(actions.saveProfile).c_str()) == INVALID_FILE_ATTRIBUTES
+                           ? L"Couldn't save the profile " + actions.saveProfile + L"."
+                           : L"";
         settings_.currentProfile = actions.saveProfile;
         RefreshAssets();
     }
@@ -774,10 +780,11 @@ void App::LoadProfileByName(const std::wstring& name) {
 }
 
 void App::ImportInto(const wchar_t* subdir, std::wstring& target) {
-    std::wstring relative;
+    std::wstring relative, error;
     importing_ = true;
-    const bool imported = assets_.Import(window_.Handle(), subdir, relative);
+    const bool imported = assets_.Import(window_.Handle(), subdir, relative, error);
     importing_ = false;
+    if (imported || !error.empty()) fileWarning_ = error;
     if (imported) {
         target = relative;
         RefreshAssets();

@@ -15,7 +15,6 @@ public:
     void ReleaseTargets();  // Before the swapchain resizes.
     bool HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT& result);
     MenuActions Frame(MenuContext& ctx);
-    void Clear();
 
 private:
     bool EnsureTarget();

@@ -11,6 +11,7 @@ ImVec4 Grey(int level, float alpha = 1.0f) {
 const float kFontPixels = 15.0f;
 // Segoe MDL2 Assets holds the rail icons in this private-use range.
 const ImWchar kIconRange[] = {0xE700, 0xF8FF, 0};
+bool g_iconsLoaded = false;
 
 }  // namespace
 
@@ -67,9 +68,14 @@ void ApplyMenuTheme(float dpiScale) {
     style.FontScaleDpi = dpiScale;
 }
 
+bool MenuIconsLoaded() {
+    return g_iconsLoaded;
+}
+
 void LoadMenuFonts(float) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
+    g_iconsLoaded = false;
     ImFont* text = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", kFontPixels);
     if (!text) {
         io.Fonts->AddFontDefault();
@@ -78,5 +84,6 @@ void LoadMenuFonts(float) {
     ImFontConfig merge;
     merge.MergeMode = true;
     merge.GlyphRanges = kIconRange;
-    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segmdl2.ttf", kFontPixels, &merge);
+    g_iconsLoaded =
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segmdl2.ttf", kFontPixels, &merge) != nullptr;
 }

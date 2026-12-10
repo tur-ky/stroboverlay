@@ -147,6 +147,35 @@ TEST(load_stretches_to_requested_size) {
     CHECK(Near(Px(out, 7, 1)[3], 255, 1));
 }
 
+TEST(scaling_does_not_darken_edges_next_to_transparency) {
+    // Transparent black beside opaque white: the blended edge must stay white, only less opaque.
+    // WIC scales with alpha weighting already; this guards against a change of scaler or format.
+    std::wstring p = MakeTempDir() + L"edge.png";
+    Bitmap src = Solid(4, 1, 0, 0, 0, 0);
+    SetPx(src, 2, 0, 255, 255, 255, 255);
+    SetPx(src, 3, 0, 255, 255, 255, 255);
+    CHECK(SaveBitmapPng(p, src));
+    Bitmap out;
+    CHECK(LoadImageStretched(p, 16, 1, out));
+    int partial = 0;
+    for (int x = 0; x < 16; ++x) {
+        const uint8_t* px = Px(out, x, 0);
+        if (px[3] < 16) continue;
+        if (px[3] < 250) ++partial;
+        CHECK(px[0] >= 240 && px[1] >= 240 && px[2] >= 240);
+    }
+    CHECK(partial > 0);
+
+    // Shrinking mixes whole pixels; a mixed pixel must still be white.
+    Bitmap wide = Solid(9, 1, 0, 0, 0, 0);
+    for (int x = 5; x < 9; ++x) SetPx(wide, x, 0, 255, 255, 255, 255);
+    CHECK(SaveBitmapPng(p, wide));
+    CHECK(LoadImageStretched(p, 3, 1, out));
+    const uint8_t* mid = Px(out, 1, 0);
+    CHECK(mid[3] > 0 && mid[3] < 255);
+    CHECK(mid[2] >= 240);
+}
+
 TEST(load_keeps_png_alpha) {
     std::wstring p = MakeTempDir() + L"a.png";
     Bitmap src = Solid(2, 2, 255, 255, 255, 0);

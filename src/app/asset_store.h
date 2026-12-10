@@ -16,7 +16,8 @@ class AssetStore {
 public:
     void Init(std::wstring exeDir, ID3D11Device* device);  // Also drops old thumbnails.
     std::vector<std::wstring> List(const wchar_t* subdir) const;
-    bool Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative);
+    // False when cancelled or failed; `error` says why only when it failed.
+    bool Import(HWND owner, const wchar_t* subdir, std::wstring& outRelative, std::wstring& error);
     Bitmap BuildStrobe(const StrobeSettings& settings, int w, int h, std::wstring& warning);
     ID3D11ShaderResourceView* Thumbnail(const std::wstring& relative);
 
