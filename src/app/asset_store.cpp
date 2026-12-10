@@ -85,12 +85,26 @@ Bitmap AssetStore::BuildStrobe(const StrobeSettings& settings, int w, int h, std
         note(L"Can't read image: " + s.imageFile);
         s.fill = FillKind::Color;
     }
-    if (s.maskEnabled && !Load(mask_, s.maskFile, w, h)) {
-        note(L"Can't read mask: " + s.maskFile);
-        s.maskEnabled = false;
+    // A shape mask is generated each time, apart from the file cache. Its invert is
+    // baked in so strength scales the strobe, not the clear area.
+    Bitmap shapeMask;
+    const Bitmap* mask = nullptr;
+    bool invert = s.maskInvert;
+    if (s.maskEnabled && s.maskSource == MaskSource::Shape) {
+        shapeMask = GenerateMask({s.maskRadiusPct, s.maskFeatherPct, s.maskStrengthPct,
+                                  s.maskNoShape, s.maskInvert},
+                                 w, h);
+        mask = &shapeMask;
+        invert = false;
+    } else if (s.maskEnabled) {
+        if (Load(mask_, s.maskFile, w, h)) {
+            mask = &mask_.bitmap;
+        } else {
+            note(L"Can't read mask: " + s.maskFile);
+        }
     }
-    return ComposeStrobe(s.colorRgb, s.fill == FillKind::Image ? &fill_.bitmap : nullptr,
-                         s.maskEnabled ? &mask_.bitmap : nullptr, s.maskInvert, w, h);
+    return ComposeStrobe(s.colorRgb, s.fill == FillKind::Image ? &fill_.bitmap : nullptr, mask,
+                         invert, w, h);
 }
 
 ID3D11ShaderResourceView* AssetStore::Thumbnail(const std::wstring& relative) {

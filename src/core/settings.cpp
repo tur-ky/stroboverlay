@@ -71,6 +71,15 @@ static StrobeSettings ReadStrobe(const std::wstring& file, StrobeSettings s) {
     std::wstring mask = ReadString(file, L"mask", L"file");
     if (!mask.empty()) s.maskFile = mask;
     s.maskInvert = ReadFlag(file, L"mask", L"invert", s.maskInvert);
+    std::wstring source = ReadString(file, L"mask", L"source");
+    if (!source.empty()) {
+        s.maskSource = (_wcsicmp(source.c_str(), L"shape") == 0) ? MaskSource::Shape
+                                                                  : MaskSource::Image;
+    }
+    s.maskRadiusPct = ReadInt(file, L"mask", L"radius_pct", 0, 101, s.maskRadiusPct);
+    s.maskFeatherPct = ReadInt(file, L"mask", L"feather_pct", 0, 101, s.maskFeatherPct);
+    s.maskStrengthPct = ReadInt(file, L"mask", L"strength_pct", 0, 101, s.maskStrengthPct);
+    s.maskNoShape = ReadFlag(file, L"mask", L"no_shape", s.maskNoShape);
     return s;
 }
 
@@ -103,6 +112,11 @@ static void WriteStrobe(const std::wstring& file, const StrobeSettings& s) {
     WriteValue(file, L"mask", L"enabled", s.maskEnabled ? L"1" : L"0");
     WriteValue(file, L"mask", L"file", s.maskFile);
     WriteValue(file, L"mask", L"invert", s.maskInvert ? L"1" : L"0");
+    WriteValue(file, L"mask", L"source", s.maskSource == MaskSource::Shape ? L"shape" : L"image");
+    WriteValue(file, L"mask", L"radius_pct", std::to_wstring(s.maskRadiusPct));
+    WriteValue(file, L"mask", L"feather_pct", std::to_wstring(s.maskFeatherPct));
+    WriteValue(file, L"mask", L"strength_pct", std::to_wstring(s.maskStrengthPct));
+    WriteValue(file, L"mask", L"no_shape", s.maskNoShape ? L"1" : L"0");
 }
 
 static void ReadHotkey(const std::wstring& file, const wchar_t* key, Hotkey& hotkey) {
@@ -211,7 +225,9 @@ std::wstring ProbeMissingAssets(const std::wstring& exeDir, StrobeSettings& sett
         if (!settings.imageFile.empty()) warning = L"Missing image: " + settings.imageFile;
         settings.fill = FillKind::Color;
     }
-    if (settings.maskEnabled && !FileExists(exeDir + settings.maskFile)) {
+    // A shape mask is generated, so it has no file to miss.
+    if (settings.maskEnabled && settings.maskSource == MaskSource::Image &&
+        !FileExists(exeDir + settings.maskFile)) {
         if (!settings.maskFile.empty()) {
             if (!warning.empty()) warning += L". ";
             warning += L"Missing mask: " + settings.maskFile;
@@ -230,5 +246,9 @@ Durations StrobeDurations(const StrobeSettings& settings, double monitorHz) {
 bool NeedsRecompose(const StrobeSettings& before, const StrobeSettings& after) {
     return before.fill != after.fill || before.colorRgb != after.colorRgb ||
            before.imageFile != after.imageFile || before.maskEnabled != after.maskEnabled ||
-           before.maskFile != after.maskFile || before.maskInvert != after.maskInvert;
+           before.maskFile != after.maskFile || before.maskInvert != after.maskInvert ||
+           before.maskSource != after.maskSource || before.maskRadiusPct != after.maskRadiusPct ||
+           before.maskFeatherPct != after.maskFeatherPct ||
+           before.maskStrengthPct != after.maskStrengthPct ||
+           before.maskNoShape != after.maskNoShape;
 }

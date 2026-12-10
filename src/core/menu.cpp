@@ -206,17 +206,63 @@ void DrawAppearance(MenuContext& ctx, MenuActions& actions) {
     if (changed) actions.strobeSettingsChanged = true;
 }
 
+bool PercentSlider(const char* label, const char* id, int& value, int hi) {
+    Label(label);
+    ImGui::SetNextItemWidth(-1.0f);
+    return ImGui::SliderInt(id, &value, 0, hi, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+}
+
+// A preset sets every shape value and turns the mask on, so one click is enough.
+bool ShapePreset(StrobeSettings& s, const char* name, int radius, int feather, int strength,
+                 bool noShape, bool invert) {
+    if (!LoggedButton(name)) return false;
+    s.maskEnabled = true;
+    s.maskRadiusPct = radius;
+    s.maskFeatherPct = feather;
+    s.maskStrengthPct = strength;
+    s.maskNoShape = noShape;
+    s.maskInvert = invert;
+    return true;
+}
+
 void DrawMask(MenuContext& ctx, MenuActions& actions) {
     StrobeSettings& s = ctx.settings->strobe;
     bool changed = false;
+    if (Segment("Image", s.maskSource == MaskSource::Image)) {
+        s.maskSource = MaskSource::Image;
+        changed = true;
+    }
+    ImGui::SameLine();
+    if (Segment("Shape", s.maskSource == MaskSource::Shape)) {
+        s.maskSource = MaskSource::Shape;
+        changed = true;
+    }
+
     Log("Use mask");
     changed |= ImGui::Checkbox("Use mask", &s.maskEnabled);
     Log("Invert");
     changed |= ImGui::Checkbox("Invert", &s.maskInvert);
-    Hint("White draws the strobe, black leaves the game visible.");
-    if (ctx.masks.empty()) Hint("Import a black and white image to use it here.");
-    DrawThumbnails(ctx, ctx.masks, s.maskFile, changed);
-    if (LoggedButton("Import mask")) actions.importMask = true;
+
+    if (s.maskSource == MaskSource::Image) {
+        Hint("White draws the strobe, black leaves the game visible.");
+        if (ctx.masks.empty()) Hint("Import a black and white image to use it here.");
+        DrawThumbnails(ctx, ctx.masks, s.maskFile, changed);
+        if (LoggedButton("Import mask")) actions.importMask = true;
+    } else {
+        changed |= ShapePreset(s, "Crosshair", 4, 2, 100, false, false);
+        ImGui::SameLine();
+        changed |= ShapePreset(s, "Tunnel", 25, 15, 100, false, false);
+        ImGui::SameLine();
+        changed |= ShapePreset(s, "Peripheral", 25, 10, 100, false, true);
+        ImGui::SameLine();
+        changed |= ShapePreset(s, "Even dim", 0, 0, 50, true, false);
+        if (!s.maskNoShape) {
+            changed |= PercentSlider("Size", "##size", s.maskRadiusPct, 100);
+            changed |= PercentSlider("Soft edge", "##edge", s.maskFeatherPct, 100);
+        }
+        changed |= PercentSlider("Strength", "##strength", s.maskStrengthPct, 100);
+        Hint("Size is a share of the screen height. Invert strobes the middle instead.");
+    }
     if (changed) actions.strobeSettingsChanged = true;
 }
 
