@@ -361,6 +361,11 @@ void DrawDisplay(MenuContext& ctx, MenuActions& actions) {
         Log(text);
         if (ImGui::Selectable(text, m.device == ctx.activeMonitor)) actions.selectMonitor = m.device;
     }
+
+    ImGui::Spacing();
+    Log("Pause when I switch windows");
+    ImGui::Checkbox("Pause when I switch windows", &ctx.settings->pauseOnFocusLoss);
+    Hint("The strobe resumes when you go back.");
 }
 
 // A label with two number boxes beside it, for from and to or work and rest.

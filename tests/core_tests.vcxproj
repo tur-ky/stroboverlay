@@ -38,6 +38,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="strobe_clock_test.cpp" />
     <ClCompile Include="settings_test.cpp" />
+    <ClCompile Include="focus_test.cpp" />
     <ClCompile Include="image_compose_test.cpp" />
     <ClCompile Include="monitors_test.cpp" />
     <ClCompile Include="menu_test.cpp" />
